@@ -1,21 +1,23 @@
 # 개발PM 인수인계 — LangChain Personal Agent Hackathon
 
-마지막 갱신 2026-12-11
+마지막 갱신 2026-12-13
 
 ## 1. 지금 상태
 
-- [Issue #1](https://github.com/stynerk/langchain/issues/1)의 [착수 흐름도](https://github.com/stynerk/langchain/issues/1#issuecomment-7616756858)에 따라 `.worktrees/issue-1`의 `issue-1-export-agents` 브랜치에서 작업했다. 검토 PR은 Issue에 연결한다.
-- hq `bots/tools/export-agents.mjs`로 Claude Code 정의 4개와 Codex 정의 3개를 내보냈다.
+- [Issue #7](https://github.com/stynerk/langchain/issues/7)의 가족 식단 알리미를 `.worktrees/issue-7`의 `issue-7-family-meals`에서 구현했다.
+- 17:00 저녁·22:00 다음 날 아침 KST, Deep Agents 메뉴 판단, Discord 메뉴 버튼, 별도 장보기 승인, 로컬 SQLite 기록을 연결했다.
+- 초기 실제 재고와 가족 선호는 Git 바깥에 준비했다. 사진에서 확실하지 않은 품목은 추정으로 표시했고 냉동실은 비웠다. PR에는 가상 입력만 들어간다.
 
 ## 2. 검증
 
-- YAML·TOML을 파싱해 hq 정본의 런타임 배치, 이름, 설명, Claude 도구 목록, Codex 샌드박스 설정과 본문을 대조했다. 재실행 결과도 바이트 단위로 일치했다.
-- hq 내보내기 테스트 2개가 통과했다. 실제 Claude Code와 Codex 세션에서의 호출은 확인하지 않았다.
+- 가상 17:00 이벤트에서 메뉴 제안, 다른 메뉴, 응답 이후 침묵, 장보기 승인 및 거절을 재생했다. 22:00은 다음 날짜의 아침을 제안했다.
+- 재고 읽기 도구 없이 나온 모델 응답 거절, 시간 이벤트 중복 방지, 잘못된 메시지 ID 차단, 동시 장보기 승인 한 번만 반영을 확인했다.
+- 실전 Discord 발송·버튼과 제공자 모델 호출은 미실행이다. 이 개발 세션에 운영 인증이 없다. 이벤트 재생은 실제 Deep Agents 그래프와 읽기 도구를 사용하고, 가상 모델 응답 및 모의 발송을 사용했다.
 
 ## 3. 서비스PM 기술 보고
 
-- 된 것 — 에이전트 정의 7개 생성 및 정본 대조.
-- 안 된 것 — Tony 검토와 QA.
-- 위험 — 두 런타임에서 에이전트가 실제로 호출되는지 QA에서 확인해야 한다.
-- 서비스PM이 정해야 할 것 — PR 승인 또는 수정 요청.
-- 다음 작업 — Tony 검토 후 QA 결과를 기록한다.
+- 된 것 — MVP 코드, 가상 17:00·22:00 재생, 설정 및 실행 절차.
+- 안 된 것 — HJ 채널에서 실전 발송, 실제 모델 응답 확인과 HJ의 가치 판단.
+- 위험 — HJ가 운영 설정과 실행을 하지 않으면 17:00 자동 제안을 받을 수 없다.
+- 서비스PM이 정해야 할 것 — PR 검토와 QA 인계. 실전 수신 방식은 [owner-decision #8](https://github.com/stynerk/langchain/issues/8)에서 확인한다.
+- 다음 작업 — HJ가 A안을 선택하면 README의 설정 절차로 연결을 확인한다. 설정이 기한까지 준비되지 않으면 Tony가 17:00 수동 제안을 담당하기로 했다.
