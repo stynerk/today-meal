@@ -1,0 +1,7 @@
+[tool.ruff]
+target-version = "py311"
+
+[tool.pyright]
+include = ["meal_alert", "tests"]
+pythonVersion = "3.11"
+typeCheckingMode = "basic"

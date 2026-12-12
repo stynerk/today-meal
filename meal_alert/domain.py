@@ -1,0 +1,95 @@
+from datetime import date, datetime, timedelta
+from typing import Annotated, Literal
+from zoneinfo import ZoneInfo
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+KST = ZoneInfo("Asia/Seoul")
+MealKind = Literal["dinner", "breakfast"]
+ShortText = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)
+]
+Line = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=140, pattern=r"^[^\r\n]+$"
+    ),
+]
+Step = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=160, pattern=r"^[^\r\n]+$"
+    ),
+]
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Pantry(StrictModel):
+    confirmed: list[ShortText]
+    uncertain: list[ShortText] = Field(default_factory=list)
+    freezer: list[ShortText] = Field(default_factory=list)
+
+
+class Need(StrictModel):
+    name: ShortText
+    needed_on: date
+
+
+class Skip(StrictModel):
+    date: date
+    meal: MealKind
+    reason: Line
+
+
+class Household(StrictModel):
+    pantry: Pantry
+    preferences: list[Line]
+    upcoming_needs: list[Need] = Field(default_factory=list)
+    skip_meals: list[Skip] = Field(default_factory=list)
+
+
+class MealEvent(StrictModel):
+    scheduled_at: datetime
+    meal: MealKind
+    meal_date: date
+
+    @property
+    def key(self) -> str:
+        return f"{self.meal_date}:{self.meal}"
+
+    @classmethod
+    def matching(cls, when: datetime) -> "MealEvent | None":
+        if when.utcoffset() is None:
+            raise ValueError("시간대가 포함된 시각을 입력하세요.")
+        local = when.astimezone(KST)
+        if local.minute != 0 or local.hour not in (17, 22):
+            return None
+        dinner = local.hour == 17
+        return cls(
+            scheduled_at=local.replace(second=0, microsecond=0),
+            meal="dinner" if dinner else "breakfast",
+            meal_date=local.date() + timedelta(days=0 if dinner else 1),
+        )
+
+
+class MealProposal(StrictModel):
+    menu: ShortText
+    reason: Line
+    minutes: int = Field(ge=1, le=180)
+    steps: list[Step] = Field(min_length=1, max_length=5)
+    ingredients: list[ShortText] = Field(min_length=1, max_length=8)
+
+    @model_validator(mode="after")
+    def no_duplicate_ingredients(self) -> "MealProposal":
+        if len({normalized(name) for name in self.ingredients}) != len(
+            self.ingredients
+        ):
+            raise ValueError("재료를 중복 입력할 수 없습니다.")
+        return self
+
+
+def normalized(text: str) -> str:
+    return "".join(letter for letter in text.casefold() if letter.isalnum())
