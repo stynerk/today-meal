@@ -1,0 +1,10 @@
+{
+  "pantry": {
+    "confirmed": ["감자", "양파", "귀리", "배"],
+    "uncertain": ["파슬리"],
+    "freezer": []
+  },
+  "preferences": ["가상 예제의 가족은 담백하고 부드러운 음식을 선호해요."],
+  "upcoming_needs": [],
+  "skip_meals": []
+}

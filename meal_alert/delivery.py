@@ -1,0 +1,31 @@
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from .service import format_proposal, format_shopping
+from .state import Store
+
+log = logging.getLogger(__name__)
+Send = Callable[[dict[str, Any], str], Awaitable[int]]
+
+
+async def dispatch_pending(store: Store, send: Send) -> None:
+    store.hold_interrupted_deliveries()
+    while (message := store.take_delivery()) is not None:
+        content = (
+            format_proposal(message["payload"])
+            if message["kind"] == "menu"
+            else format_shopping(message["payload"])
+        )
+        try:
+            message_id = await asyncio.wait_for(send(message, content), timeout=45)
+        except Exception as exc:  # noqa: BLE001 — a failed transport can still have accepted the message.
+            # The API may have accepted the request before a timeout/network failure.
+            # Record the hold instead of risking duplicate notifications on retry.
+            store.finish_delivery(
+                message, None, f"Discord 발송 상태 확인 필요 ({type(exc).__name__})"
+            )
+            log.warning("제안 발송 확인 필요 (%s)", type(exc).__name__)
+        else:
+            store.finish_delivery(message, message_id)
