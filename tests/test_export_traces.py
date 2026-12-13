@@ -91,7 +91,11 @@ class ExportTraceTests(unittest.TestCase):
                 self.assertFalse(line.startswith(("#", "-", ">")))
                 self.assertEqual(report["source"], "synthetic-replay")
                 self.assertEqual(
-                    report["trace"][0]["details"]["input"]["scheduled_at"],
+                    next(
+                        row["details"]["input"]["scheduled_at"]
+                        for row in report["trace"]
+                        if row["action"] == "event_received"
+                    ),
                     "2026-12-13T17:00:00+09:00",
                 )
             approved = reports["02-shopping-approved"]
@@ -109,6 +113,22 @@ class ExportTraceTests(unittest.TestCase):
             self.assertEqual(
                 silence["trace"][1]["details"]["reason"],
                 silence["planned_meals"][0]["reason"],
+            )
+            text_silence = reports["07-text-planned-silence"]
+            self.assertEqual(text_silence["model"], "not-called")
+            self.assertEqual(
+                [row["action"] for row in text_silence["trace"]],
+                [
+                    "household_change_proposed",
+                    "delivery_started",
+                    "delivered",
+                    "household_change_confirmed",
+                    "event_received",
+                    "held",
+                ],
+            )
+            self.assertEqual(
+                text_silence["trace"][-1]["details"]["source"], "confirmed_planned_meal"
             )
             after = reports["06-preference"]["trace"]
             next_reads = [

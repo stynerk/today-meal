@@ -13,11 +13,12 @@ Send = Callable[[dict[str, Any], str], Awaitable[int]]
 async def dispatch_pending(store: Store, send: Send) -> None:
     store.hold_interrupted_deliveries()
     while (message := store.take_delivery()) is not None:
-        content = (
-            format_proposal(message["payload"])
-            if message["kind"] == "menu"
-            else format_shopping(message["payload"])
-        )
+        if message["kind"] == "household":
+            content = message["payload"]["label"]
+        elif message["kind"] == "menu":
+            content = format_proposal(message["payload"])
+        else:
+            content = format_shopping(message["payload"])
         try:
             message_id = await asyncio.wait_for(send(message, content), timeout=45)
         except Exception as exc:  # noqa: BLE001 — a failed transport can still have accepted the message.

@@ -12,7 +12,7 @@ from langchain.chat_models import init_chat_model
 
 from .discord_bot import MealBot
 from .domain import Household, MealEvent
-from .export_traces import DEFAULT_OUTPUT, ExportError, export_traces
+from .export_traces import CASES, DEFAULT_OUTPUT, ExportError, export_traces
 from .replay import (
     CORRECTION_SAMPLE,
     CORRECTION_SCENARIOS,
@@ -20,6 +20,7 @@ from .replay import (
     SCENARIOS,
     run_replay,
 )
+from .replay_household import HOUSEHOLD_SCENARIO, run_household_replay
 from .service import MealService
 from .state import Store
 
@@ -106,6 +107,10 @@ async def replay(
         raise ConfigurationError("재생 시각은 한국 시간 17:00 또는 22:00이어야 합니다.")
     path = external_path(data_dir / "replay.sqlite3")
     store = Store(path)
+    if scenario == HOUSEHOLD_SCENARIO:
+        return await run_household_replay(
+            event, scenario, store, household=SAMPLE, emit=print
+        )
     return await run_replay(
         event,
         scenario,
@@ -132,13 +137,17 @@ def parse_args() -> argparse.Namespace:
         )
         if command == "replay":
             options.add_argument("--at", type=datetime.fromisoformat, required=True)
-            options.add_argument("--scenario", choices=SCENARIOS, default="approve")
+            options.add_argument(
+                "--scenario",
+                choices=(*SCENARIOS, HOUSEHOLD_SCENARIO),
+                default="approve",
+            )
         if command in ("history", "shopping"):
             options.add_argument(
                 "--replay", action="store_true", help="가상 재생 기록 읽기"
             )
     export = commands.add_parser(
-        "export-traces", help="제출용 가상 재생 기록 6개 내보내기"
+        "export-traces", help=f"제출용 가상 재생 기록 {len(CASES)}개 내보내기"
     )
     export.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
     return parser.parse_args()
@@ -151,7 +160,9 @@ def main() -> int:
     try:
         if args.command == "export-traces":
             asyncio.run(export_traces(args.output_dir))
-            print("제출용 가상 재생 기록 6개를 Markdown과 JSON으로 내보냈습니다.")
+            print(
+                f"제출용 가상 재생 기록 {len(CASES)}개를 Markdown과 JSON으로 내보냈습니다."
+            )
             return 0
         data_dir = external_path(args.data_dir)
         if args.command == "replay":
