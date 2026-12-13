@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="가상 저녁 제안을 받아 보고, 메뉴를 고르고, 장보기 목록을 승인하는 가족 식단 알리미 체험.">
+  <meta name="robots" content="noindex">
+  <title>가족 식단 알리미</title>
+  <link rel="stylesheet" href="/demo.css">
+  <script type="module" src="/demo.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">본문 바로가기</a>
+  <header class="site-header shell">
+    <span class="wordmark">가족 식단 알리미</span>
+    <button class="button secondary" type="button" disabled title="이번 체험에서는 사용할 수 없어요">우리 집으로 시작하기</button>
+  </header>
+  <main id="main" class="shell">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <h1 id="hero-title">오후 5시, 오늘 저녁 메뉴가 먼저 도착합니다</h1>
+        <p>있는 재료로 메뉴 하나, 모자란 재료는 미리 알려 드려요. 장보기는 승인한 것만 담아요.</p>
+        <button class="button" type="button" id="start" disabled>오늘 저녁 제안 받아보기</button>
+        <p class="note">가입 없이 가상 가족의 저녁을 체험해 보세요.</p>
+      </div>
+      <div id="experience" class="experience">
+        <div id="clock" class="clock" hidden>
+          <time id="clock-time">16:59</time>
+          <span>저녁 제안 시각</span>
+        </div>
+        <div id="preview" class="preview" aria-label="저녁 제안 미리보기">
+          <header class="preview-header"><span>저녁 제안 미리보기</span><time datetime="17:00">17:00</time></header>
+          <h2 id="preview-menu">저녁 제안 불러오는 중</h2>
+          <p id="preview-reason"></p>
+          <div class="preview-actions" aria-hidden="true">
+            <span>이대로 할게요</span><span>다른 메뉴</span><span>오늘은 안 해요</span>
+          </div>
+        </div>
+        <ol id="progress" class="progress" aria-label="메뉴를 정하는 순서" hidden>
+          <li>냉장고 재고 확인</li>
+          <li>최근 먹은 메뉴와 가족 취향 확인</li>
+          <li>메뉴 하나 정하기</li>
+          <li>모자란 재료 계산</li>
+        </ol>
+        <article id="proposal" class="proposal" aria-labelledby="menu" hidden>
+          <header><p id="proposal-label" class="note"></p><h2 id="menu" tabindex="-1"></h2><p id="reason"></p></header>
+          <dl class="ingredients">
+            <div><dt>있는 재료</dt><dd id="available"></dd></div>
+            <div><dt>살 재료</dt><dd id="missing"></dd></div>
+          </dl>
+          <h3 id="recipe-heading">레시피 <span id="minutes"></span></h3>
+          <ol id="steps" aria-labelledby="recipe-heading"></ol>
+          <details id="why">
+            <summary>왜 이 메뉴?</summary>
+            <dl class="evidence">
+              <div><dt>읽은 정보</dt><dd><ul id="read-information"></ul></dd></div>
+              <div><dt>고려한 것</dt><dd id="considered"></dd></div>
+              <div><dt>뺀 메뉴와 이유</dt><dd id="excluded"></dd></div>
+            </dl>
+            <a id="decision-source" target="_blank" rel="noopener">판단 기록 원본 보기</a>
+          </details>
+          <div id="menu-actions" class="actions" aria-label="저녁 제안에 답하기" hidden>
+            <button class="button" type="button" id="accept">이대로 할게요</button>
+            <button class="button secondary" type="button" id="other">다른 메뉴</button>
+            <button class="button secondary" type="button" id="skip">오늘은 안 해요</button>
+          </div>
+        </article>
+        <div class="feedback" id="feedback" role="status" tabindex="-1" hidden></div>
+        <section class="subsection" id="shopping-question" aria-labelledby="shopping-heading" hidden>
+          <h3 id="shopping-heading">장보기 목록에 담을까요?</h3>
+          <ul id="needed"></ul>
+          <div class="actions">
+            <button class="button" type="button" id="add-shopping">담기</button>
+            <button class="button secondary" type="button" id="decline-shopping">빼기</button>
+          </div>
+        </section>
+        <section class="subsection" id="shopping-list" aria-labelledby="shopping-list-heading" hidden>
+          <h3 id="shopping-list-heading">장보기 목록</h3>
+          <p id="shopping-empty">오늘은 살 게 없어요.</p>
+          <ul id="approved"></ul>
+          <button class="button secondary" type="button" id="clear-shopping" hidden>빼기</button>
+        </section>
+        <section class="subsection" id="correction" aria-labelledby="correction-heading" hidden>
+          <h3 id="correction-heading">글로 고치기</h3>
+          <p id="correction-explainer">별도 접시를 부탁한 다른 가상 가족의 예시도 볼 수 있어요.</p>
+          <button class="button secondary" type="button" id="correction-open">글로 고치기 예시 열기</button>
+          <button class="button secondary" type="button" id="rewrite" hidden>브로콜리는 따로 줘</button>
+          <p id="recorded-reply" hidden></p>
+          <div id="preference" hidden>
+            <p id="preference-text"></p>
+            <div class="actions">
+              <button class="button" type="button" id="remember">기억하기</button>
+              <button class="button secondary" type="button" id="once">이번만</button>
+            </div>
+          </div>
+        </section>
+        <div id="failure" class="subsection" role="alert" hidden>
+          <p>기록을 불러오지 못했어요.</p>
+          <button class="button" type="button" id="retry">다시 해 보기</button>
+        </div>
+        <button class="button secondary restart" type="button" id="restart" hidden>체험 다시 시작</button>
+      </div>
+    </section>
+    <section id="quiet-section" class="quiet" aria-labelledby="quiet-heading" hidden>
+      <div><time id="quiet-time"></time><h2 id="quiet-heading">조용히 있던 순간</h2></div>
+      <div>
+        <p id="quiet-reason"></p>
+        <p id="quiet-result" class="note"></p>
+        <a href="/replays/05-silence.json" target="_blank" rel="noopener">침묵 기록 원본 보기</a>
+      </div>
+    </section>
+    <noscript>체험을 시작하려면 브라우저에서 JavaScript를 켜 주세요.</noscript>
+  </main>
+</body>
+</html>
