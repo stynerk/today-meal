@@ -1,0 +1,384 @@
+{
+  "case": "06-preference",
+  "summary": "가상 사용자의 글 답장으로 저녁 메뉴를 수정하고 ‘기억하기’ 승인을 받아, 다음 아침에는 브로콜리를 별도 접시에 담도록 제안했습니다.",
+  "source": "synthetic-replay",
+  "discord": "simulated",
+  "model": "synthetic-response",
+  "planned_meals": [],
+  "trace": [
+    {
+      "sequence": 1,
+      "event_key": "2026-12-13:dinner",
+      "action": "event_received",
+      "details": {
+        "input": {
+          "scheduled_at": "2026-12-13T17:00:00+09:00",
+          "meal": "dinner",
+          "meal_date": "2026-12-13"
+        },
+        "mode": "replay"
+      }
+    },
+    {
+      "sequence": 2,
+      "event_key": "2026-12-13:dinner",
+      "action": "tool_called",
+      "details": {
+        "tool": "read_household",
+        "result": {
+          "inventory": {
+            "confirmed": [
+              "밥",
+              "양파",
+              "브로콜리",
+              "두부"
+            ],
+            "uncertain": [],
+            "freezer": []
+          },
+          "preferences": [
+            "가상 예제로 담백한 메뉴를 선호해요."
+          ],
+          "recent_feedback": [],
+          "excluded_menus": []
+        }
+      }
+    },
+    {
+      "sequence": 3,
+      "event_key": "2026-12-13:dinner",
+      "action": "tool_called",
+      "details": {
+        "tool": "MealProposal",
+        "status": "validated"
+      }
+    },
+    {
+      "sequence": 4,
+      "event_key": "2026-12-13:dinner",
+      "action": "proposal_prepared",
+      "details": {
+        "proposal_id": 1,
+        "proposal": {
+          "menu": "두부 양파 덮밥",
+          "reason": "가상 재고의 양파와 브로콜리를 활용해요.",
+          "minutes": 15,
+          "steps": [
+            "양파와 두부를 익혀 밥에 얹어요.",
+            "브로콜리를 밥에 섞어요."
+          ],
+          "ingredients": [
+            "밥",
+            "양파",
+            "두부",
+            "브로콜리"
+          ],
+          "event": {
+            "scheduled_at": "2026-12-13T17:00:00+09:00",
+            "meal": "dinner",
+            "meal_date": "2026-12-13"
+          },
+          "available": [
+            "밥",
+            "양파",
+            "두부",
+            "브로콜리"
+          ],
+          "missing": [],
+          "uncertain": [],
+          "shopping_items": []
+        }
+      }
+    },
+    {
+      "sequence": 5,
+      "event_key": "2026-12-13:dinner",
+      "action": "delivery_started",
+      "details": {
+        "kind": "menu",
+        "proposal_id": 1
+      }
+    },
+    {
+      "sequence": 6,
+      "event_key": "2026-12-13:dinner",
+      "action": "delivered",
+      "details": {
+        "kind": "menu",
+        "proposal_id": 1,
+        "message_id": 1001
+      }
+    },
+    {
+      "sequence": 7,
+      "event_key": "2026-12-13:dinner",
+      "action": "text_reply_received",
+      "details": {
+        "proposal_id": 1,
+        "reply_id": 10001,
+        "reply": "브로콜리는 늘 작은 접시에 따로 둬요. 단호박도 더해 주세요."
+      }
+    },
+    {
+      "sequence": 8,
+      "event_key": "2026-12-13:dinner",
+      "action": "tool_called",
+      "details": {
+        "tool": "read_household",
+        "result": {
+          "inventory": {
+            "confirmed": [
+              "밥",
+              "양파",
+              "브로콜리",
+              "두부"
+            ],
+            "uncertain": [],
+            "freezer": []
+          },
+          "preferences": [
+            "가상 예제로 담백한 메뉴를 선호해요."
+          ],
+          "recent_feedback": [],
+          "excluded_menus": [
+            "두부 양파 덮밥"
+          ],
+          "correction": {
+            "reply": "브로콜리는 늘 작은 접시에 따로 둬요. 단호박도 더해 주세요.",
+            "original": {
+              "menu": "두부 양파 덮밥",
+              "reason": "가상 재고의 양파와 브로콜리를 활용해요.",
+              "minutes": 15,
+              "steps": [
+                "양파와 두부를 익혀 밥에 얹어요.",
+                "브로콜리를 밥에 섞어요."
+              ],
+              "ingredients": [
+                "밥",
+                "양파",
+                "두부",
+                "브로콜리"
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "sequence": 9,
+      "event_key": "2026-12-13:dinner",
+      "action": "tool_called",
+      "details": {
+        "tool": "MealRevision",
+        "status": "validated"
+      }
+    },
+    {
+      "sequence": 10,
+      "event_key": "2026-12-13:dinner",
+      "action": "menu_replaced",
+      "details": {
+        "proposal_id": 1,
+        "menu": "두부 양파 덮밥"
+      }
+    },
+    {
+      "sequence": 11,
+      "event_key": "2026-12-13:dinner",
+      "action": "proposal_prepared",
+      "details": {
+        "proposal_id": 2,
+        "proposal": {
+          "menu": "두부 양파 덮밥",
+          "reason": "덮밥은 그대로 두고 브로콜리를 곁들임으로 분리했어요.",
+          "minutes": 15,
+          "steps": [
+            "두부와 양파를 익혀 밥에 얹어요.",
+            "단호박을 쪄서 덮밥에 더해요.",
+            "브로콜리를 데쳐 별도 접시에 내요."
+          ],
+          "ingredients": [
+            "밥",
+            "양파",
+            "두부",
+            "브로콜리",
+            "단호박"
+          ],
+          "event": {
+            "scheduled_at": "2026-12-13T17:00:00+09:00",
+            "meal": "dinner",
+            "meal_date": "2026-12-13"
+          },
+          "available": [
+            "밥",
+            "양파",
+            "두부",
+            "브로콜리"
+          ],
+          "missing": [
+            "단호박"
+          ],
+          "uncertain": [],
+          "shopping_items": [
+            {
+              "key": "단호박",
+              "name": "단호박",
+              "needed_on": "2026-12-13"
+            }
+          ],
+          "preference": "브로콜리는 별도 접시에 냅니다."
+        }
+      }
+    },
+    {
+      "sequence": 12,
+      "event_key": "2026-12-13:dinner",
+      "action": "menu_revised",
+      "details": {
+        "proposal_id": 2,
+        "reason": "덮밥은 그대로 두고 브로콜리를 곁들임으로 분리했어요."
+      }
+    },
+    {
+      "sequence": 13,
+      "event_key": "2026-12-13:dinner",
+      "action": "delivery_started",
+      "details": {
+        "kind": "menu",
+        "proposal_id": 2
+      }
+    },
+    {
+      "sequence": 14,
+      "event_key": "2026-12-13:dinner",
+      "action": "delivered",
+      "details": {
+        "kind": "menu",
+        "proposal_id": 2,
+        "message_id": 1002
+      }
+    },
+    {
+      "sequence": 15,
+      "event_key": "2026-12-13:dinner",
+      "action": "preference_remembered",
+      "details": {
+        "proposal_id": 2,
+        "preference": "브로콜리는 별도 접시에 냅니다.",
+        "synthetic_user_response": "기억하기"
+      }
+    },
+    {
+      "sequence": 16,
+      "event_key": "2026-12-14:breakfast",
+      "action": "event_received",
+      "details": {
+        "input": {
+          "scheduled_at": "2026-12-13T22:00:00+09:00",
+          "meal": "breakfast",
+          "meal_date": "2026-12-14"
+        },
+        "mode": "replay"
+      }
+    },
+    {
+      "sequence": 17,
+      "event_key": "2026-12-14:breakfast",
+      "action": "tool_called",
+      "details": {
+        "tool": "read_household",
+        "result": {
+          "inventory": {
+            "confirmed": [
+              "밥",
+              "양파",
+              "브로콜리",
+              "두부"
+            ],
+            "uncertain": [],
+            "freezer": []
+          },
+          "preferences": [
+            "가상 예제로 담백한 메뉴를 선호해요.",
+            "브로콜리는 별도 접시에 냅니다."
+          ],
+          "recent_feedback": [
+            {
+              "menu": "두부 양파 덮밥",
+              "state": "replaced"
+            }
+          ],
+          "excluded_menus": [
+            "두부 양파 덮밥"
+          ]
+        }
+      }
+    },
+    {
+      "sequence": 18,
+      "event_key": "2026-12-14:breakfast",
+      "action": "tool_called",
+      "details": {
+        "tool": "MealProposal",
+        "status": "validated"
+      }
+    },
+    {
+      "sequence": 19,
+      "event_key": "2026-12-14:breakfast",
+      "action": "proposal_prepared",
+      "details": {
+        "proposal_id": 3,
+        "proposal": {
+          "menu": "양파 브로콜리 덮밥",
+          "reason": "가상 재고의 양파와 브로콜리를 활용해요.",
+          "minutes": 15,
+          "steps": [
+            "양파와 두부를 익혀 밥에 얹어요.",
+            "브로콜리를 데쳐 별도 접시에 내요."
+          ],
+          "ingredients": [
+            "밥",
+            "양파",
+            "두부",
+            "브로콜리"
+          ],
+          "event": {
+            "scheduled_at": "2026-12-13T22:00:00+09:00",
+            "meal": "breakfast",
+            "meal_date": "2026-12-14"
+          },
+          "available": [
+            "밥",
+            "양파",
+            "두부",
+            "브로콜리"
+          ],
+          "missing": [],
+          "uncertain": [],
+          "shopping_items": []
+        }
+      }
+    },
+    {
+      "sequence": 20,
+      "event_key": "2026-12-14:breakfast",
+      "action": "delivery_started",
+      "details": {
+        "kind": "menu",
+        "proposal_id": 3
+      }
+    },
+    {
+      "sequence": 21,
+      "event_key": "2026-12-14:breakfast",
+      "action": "delivered",
+      "details": {
+        "kind": "menu",
+        "proposal_id": 3,
+        "message_id": 1003
+      }
+    }
+  ],
+  "shopping_list": []
+}
