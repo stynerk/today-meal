@@ -8,6 +8,7 @@ from typing import Any
 
 from .domain import MealEvent
 from .replay import CORRECTION_SAMPLE, SAMPLE, run_replay
+from .replay_household import TEXT_SILENCE, run_household_replay
 from .state import Store
 
 DEFAULT_OUTPUT = Path(__file__).resolve().parent.parent / "docs/reference/replay-traces"
@@ -83,6 +84,13 @@ CASES = (
         ("text_reply_received", "menu_revised", "preference_remembered"),
         ("menu", "menu", "menu"),
     ),
+    Case(
+        "07-text-planned-silence",
+        TEXT_SILENCE,
+        "가상 사용자가 글로 알려 준 저녁 일정을 ‘맞아요’로 확인한 뒤, 17시 이벤트에서 도구 호출과 제안 발송을 생략했습니다.",
+        ("household_change_proposed", "household_change_confirmed", "held"),
+        ("household",),
+    ),
 )
 
 RESPONSE_LABELS = {
@@ -130,7 +138,14 @@ def verify_case(
         row["action"]
         for row in trace
         if row["action"]
-        in {*RESPONSE_LABELS, "held", "text_reply_received", "menu_revised"}
+        in {
+            *RESPONSE_LABELS,
+            "held",
+            "text_reply_received",
+            "menu_revised",
+            "household_change_proposed",
+            "household_change_confirmed",
+        }
     )
     notifications = tuple(
         row["details"]["kind"] for row in trace if row["action"] == "delivered"
@@ -148,6 +163,21 @@ def verify_case(
     ):
         raise ExportError(
             "이미 정한 끼니가 도구 호출이나 발송 없이 보류되지 않았습니다."
+        )
+    if case.scenario == TEXT_SILENCE and (
+        [row["action"] for row in trace]
+        != [
+            "household_change_proposed",
+            "delivery_started",
+            "delivered",
+            "household_change_confirmed",
+            "event_received",
+            "held",
+        ]
+        or trace[-1]["details"].get("source") != "confirmed_planned_meal"
+    ):
+        raise ExportError(
+            "글로 확인한 저녁 일정이 읽기나 제안 발송 없이 보류되지 않았습니다."
         )
     if case.scenario == "correction-remember":
         preference = next(
@@ -211,13 +241,23 @@ def describe(action: str, details: dict[str, Any]) -> str:
             f"있는 재료: {available} / 살 재료: {missing}. 조리 순서는 {steps}"
         )
     if action == "delivered":
-        kind = "메뉴 제안" if details["kind"] == "menu" else "장보기 승인 질문"
+        kind = {
+            "menu": "메뉴 제안",
+            "shopping": "장보기 승인 질문",
+            "household": "일정 확인 질문",
+        }[details["kind"]]
         return f"{kind}을 모의 발송했습니다."
     if action == "text_reply_received":
         return f"가상 사용자 답장 “{details['reply']}”를 받았습니다."
     if action == "menu_revised":
         return f"글 답장을 반영해 메뉴를 수정했습니다. 판단 이유는 “{details['reason']}”입니다."
+    if action == "household_change_proposed":
+        return f"가상 사용자 글 “{details['input']}”을 받아 “{details['change']['label']}”라고 물었습니다."
+    if action == "household_change_confirmed":
+        return f"가상 사용자가 ‘{details['answer']}’라고 답해 일정을 저장했습니다."
     if action == "held":
+        if details.get("source") == "confirmed_planned_meal":
+            return f"글로 확인한 저녁 일정에 따라 제안 발송을 보류했습니다. {details['reason']}"
         return (
             f"‘{response}’ 응답으로 이번 끼니를 보류했습니다."
             if response
@@ -239,6 +279,8 @@ def render_markdown(case: Case, report: dict[str, Any]) -> str:
         "",
         "가상 일정의 사전 결정을 로컬에서 확인한 기록입니다."
         if case.scenario == "planned-silence"
+        else "가상 사용자가 글로 일정을 알리고 확인 버튼을 누른 재생 기록입니다."
+        if case.scenario == TEXT_SILENCE
         else "가상 입력으로 재생한 기록입니다. Deep Agents 흐름은 로컬에서 실행하고 모델 응답과 Discord 발송을 모의 처리했습니다.",
         "",
         "## 실행 순서",
@@ -250,6 +292,10 @@ def render_markdown(case: Case, report: dict[str, Any]) -> str:
     if case.scenario == "planned-silence":
         lines.append(
             "- `read_household` 읽기 도구 0회, 모델 호출 0회, 모의 발송 0건입니다."
+        )
+    if case.scenario == TEXT_SILENCE:
+        lines.append(
+            "- 17시 이벤트에서 `read_household` 0회, 모델 호출 0회, 메뉴 발송 0건입니다."
         )
     shopping = report["shopping_list"]
     items = ", ".join(item["name"] for item in shopping) or "없음"
@@ -274,7 +320,8 @@ async def build_report(case: Case, directory: Path) -> dict[str, Any]:
     household = directory / "synthetic-household.json"
     household.write_text(json.dumps(fixture, ensure_ascii=False), encoding="utf-8")
     store = Store(directory / "replay.sqlite3")
-    if await run_replay(
+    replay = run_household_replay if case.scenario == TEXT_SILENCE else run_replay
+    if await replay(
         event, case.scenario, store, household=household, emit=lambda _: None
     ):
         raise ExportError(f"{case.slug} 사례 재생이 실패했습니다.")
@@ -287,7 +334,7 @@ async def build_report(case: Case, directory: Path) -> dict[str, Any]:
         "source": "synthetic-replay",
         "discord": "simulated",
         "model": "not-called"
-        if case.scenario == "planned-silence"
+        if case.scenario in ("planned-silence", TEXT_SILENCE)
         else "synthetic-response",
         "planned_meals": fixture["skip_meals"]
         if case.scenario == "planned-silence"

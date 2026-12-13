@@ -13,6 +13,7 @@ from .service import MealService, ProposalUnavailable
 from .state import Action
 
 log = logging.getLogger(__name__)
+HOUSEHOLD_BUTTONS = ((True, "맞아요"), (False, "아니에요"))
 MENU_BUTTONS: tuple[tuple[Action, str], ...] = (
     ("accept", "이대로 할게요"),
     ("alternate", "다른 메뉴"),
@@ -114,6 +115,67 @@ class MealButton(
         )
 
 
+class HouseholdButton(
+    discord.ui.DynamicItem[discord.ui.Button],
+    template=r"meal-household:(?P<request>\d+):(?P<answer>confirm|reject)",
+):
+    def __init__(self, request_id: int, confirm: bool):
+        action = "confirm" if confirm else "reject"
+        super().__init__(
+            discord.ui.Button(
+                label=dict(HOUSEHOLD_BUTTONS)[confirm],
+                style=discord.ButtonStyle.primary
+                if confirm
+                else discord.ButtonStyle.secondary,
+                custom_id=f"meal-household:{request_id}:{action}",
+            )
+        )
+        self.request_id = request_id
+        self.confirm = confirm
+
+    @classmethod
+    async def from_custom_id(
+        cls,
+        interaction: discord.Interaction,
+        item: discord.ui.Item,
+        match: re.Match[str],
+    ) -> "HouseholdButton":
+        return cls(int(match["request"]), match["answer"] == "confirm")
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        client = cast(MealBot, interaction.client)
+        if (
+            not can_answer(
+                interaction.user.id,
+                interaction.channel_id,
+                client.owner_id,
+                client.channel_id,
+            )
+            or interaction.message is None
+        ):
+            await interaction.response.send_message(
+                "이 확인에 답할 수 없어요.", ephemeral=True
+            )
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            client.private_channel()
+            changed = await asyncio.to_thread(
+                client.meals.store.answer_household_change,
+                self.request_id,
+                interaction.message.id,
+                self.confirm,
+            )
+        except Exception as exc:  # noqa: BLE001 — keep interaction failures private.
+            log.warning("Discord 확인 처리 오류 (%s)", type(exc).__name__)
+            await interaction.followup.send("확인을 처리하지 못했어요.", ephemeral=True)
+            return
+        message = "이미 처리됐거나 지난 확인이에요."
+        if changed:
+            message = "저장했어요." if self.confirm else "저장하지 않았어요."
+        await interaction.followup.send(message, ephemeral=True)
+
+
 def button_choices(
     kind: str, has_preference: bool = False
 ) -> tuple[tuple[Action, str], ...]:
@@ -144,7 +206,7 @@ class MealBot(discord.Client):
         self.owner_id = owner_id
 
     async def setup_hook(self) -> None:
-        self.add_dynamic_items(MealButton)
+        self.add_dynamic_items(MealButton, HouseholdButton)
         self.meal_timer.start()
 
     def private_channel(self) -> discord.TextChannel:
@@ -171,13 +233,22 @@ class MealBot(discord.Client):
 
     async def send_meal(self, message: dict[str, Any], content: str) -> int:
         channel = self.private_channel()
-        sent = await channel.send(
-            content,
-            view=buttons_for(
+        if message["kind"] == "clarification":
+            sent = await channel.send(content, nonce=message["nonce"])
+            return sent.id
+        if message["kind"] == "household":
+            view = discord.ui.View(timeout=None)
+            for confirm, _ in HOUSEHOLD_BUTTONS:
+                view.add_item(HouseholdButton(message["id"], confirm))
+        else:
+            view = buttons_for(
                 message["proposal_id"],
                 message["kind"],
                 bool(message["payload"].get("preference")),
-            ),
+            )
+        sent = await channel.send(
+            content,
+            view=view,
             nonce=message["nonce"],
         )
         return sent.id
@@ -186,20 +257,31 @@ class MealBot(discord.Client):
         reference = message.reference
         if (
             message.author.bot
-            or message.type != discord.MessageType.reply
+            or message.type
+            not in (discord.MessageType.default, discord.MessageType.reply)
             or not can_answer(
                 message.author.id, message.channel.id, self.owner_id, self.channel_id
             )
-            or reference is None
-            or reference.channel_id != self.channel_id
-            or reference.message_id is None
+            or (message.type == discord.MessageType.default and reference is not None)
             or not message.content.strip()
         ):
             return
+        if message.type == discord.MessageType.reply and (
+            reference is None
+            or reference.channel_id != self.channel_id
+            or reference.message_id is None
+        ):
+            return
+        reference_id = reference.message_id if reference is not None else None
         try:
             channel = self.private_channel()
             changed = await asyncio.to_thread(
-                self.meals.text_reply, reference.message_id, message.id, message.content
+                self.meals.handle_text,
+                message.id,
+                message.content,
+                reference_id=reference_id
+                if message.type == discord.MessageType.reply
+                else None,
             )
             if changed:
                 await dispatch_pending(self.meals.store, self.send_meal)

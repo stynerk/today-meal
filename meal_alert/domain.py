@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 KST = ZoneInfo("Asia/Seoul")
-MealKind = Literal["dinner", "breakfast"]
+MealKind = Literal["dinner", "breakfast", "lunch"]
 ShortText = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)
 ]

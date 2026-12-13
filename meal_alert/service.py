@@ -1,6 +1,6 @@
 import logging
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +16,7 @@ from .domain import (
     Need,
     normalized,
 )
+from .household_updates import classify
 from .state import Action, Store
 
 log = logging.getLogger(__name__)
@@ -71,7 +72,7 @@ def build_payload(
 
 def format_proposal(payload: dict[str, Any]) -> str:
     event = MealEvent.model_validate(payload["event"])
-    meal = "저녁" if event.meal == "dinner" else "아침"
+    meal = {"dinner": "저녁", "breakfast": "아침", "lunch": "점심"}[event.meal]
     recipe = "\n".join(
         f"{i}. {step}" for i, step in enumerate(payload["steps"], start=1)
     )
@@ -144,6 +145,22 @@ class MealService:
             )
         return True
 
+    def handle_text(
+        self,
+        message_id: int,
+        text: str,
+        *,
+        reference_id: int | None = None,
+        today: date | None = None,
+    ) -> bool:
+        if change := classify(text, today or datetime.now(KST).date()):
+            return self.store.queue_household_change(message_id, text, change)
+        if reference_id is not None and self.text_reply(reference_id, message_id, text):
+            return True
+        if not text.strip():
+            return False
+        return self.store.queue_clarification(message_id, text, reference_id)
+
     def text_reply(self, reference_id: int, reply_id: int, text: str) -> bool:
         text = text.strip()
         if not text or len(text) > 2000:
@@ -180,6 +197,11 @@ class MealService:
         correction: MealCorrection | None = None,
     ) -> bool:
         try:
+            updates = self.store.household_updates()
+            if hold := updates.hold_reason(event):
+                source, reason = hold
+                self.store.log(event.key, "held", reason=reason, source=source)
+                return False
             household = self.household()
             preexisting = next(
                 (
@@ -194,6 +216,17 @@ class MealService:
                     event.key, "held", reason=preexisting.reason, source="skip_meals"
                 )
                 return False
+            # Lunch events are available to audit silence without creating a new notification slot.
+            if event.meal == "lunch":
+                self.store.log(
+                    event.key,
+                    "held",
+                    reason="점심 알림은 예약하지 않았어요.",
+                    source="schedule",
+                )
+                return False
+            household.pantry = updates.pantry(household.pantry)
+            away_dishes = updates.unavailable_away_dishes(household.pantry)
             history, excluded, suppressed = self.store.previous(event.key)
             remembered = self.store.preferences()
             excluded = excluded + [
@@ -220,6 +253,7 @@ class MealService:
                 record_tool,
                 remembered=remembered,
                 correction=correction,
+                away_dishes=away_dishes,
             )
             payload = build_payload(proposal, event, household, suppressed)
             if correction is not None:

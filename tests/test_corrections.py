@@ -262,7 +262,7 @@ class CorrectionTests(unittest.IsolatedAsyncioTestCase):
         ]
         with (
             patch.object(bot, "private_channel", return_value=channel) as scope,
-            patch.object(self.service, "text_reply", return_value=False) as process,
+            patch.object(self.service, "text_reply", return_value=True) as process,
         ):
             for change in invalid:
                 await bot.on_message(
@@ -295,3 +295,13 @@ class CorrectionTests(unittest.IsolatedAsyncioTestCase):
             await bot.on_message(message)
         self.assertEqual(len(self.sent), 2)
         self.assertIn(SEPARATE_BROCCOLI, self.sent[-1][1])
+        with (
+            patch.object(bot, "private_channel", Mock()),
+            patch.object(bot, "send_meal", self.send),
+        ):
+            await bot.on_message(message)
+        self.assertEqual(len(self.sent), 2)
+        self.assertNotIn(
+            "household_clarification_requested",
+            [row["action"] for row in self.store.audit()],
+        )

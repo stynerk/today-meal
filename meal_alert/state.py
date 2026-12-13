@@ -3,11 +3,13 @@ import sqlite3
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
 from .domain import MealEvent, MealProposal
+from .household_updates import CLARIFICATION, HouseholdChange, HouseholdUpdates
 
 Action = Literal[
     "accept", "alternate", "skip", "approve", "decline", "remember", "once"
@@ -54,6 +56,17 @@ CREATE TABLE IF NOT EXISTS trace (
 CREATE TABLE IF NOT EXISTS correction_receipts (
     message_id INTEGER PRIMARY KEY,
     proposal_id INTEGER NOT NULL REFERENCES proposals(id)
+);
+CREATE TABLE IF NOT EXISTS household_requests (
+    id INTEGER PRIMARY KEY,
+    source_message_id INTEGER NOT NULL UNIQUE,
+    payload TEXT NOT NULL,
+    nonce TEXT NOT NULL UNIQUE,
+    state TEXT NOT NULL DEFAULT 'pending',
+    attempted_at TEXT,
+    message_id INTEGER UNIQUE,
+    decision TEXT CHECK(decision IN ('confirm', 'reject')),
+    applied_order INTEGER UNIQUE
 );
 CREATE TABLE IF NOT EXISTS preference_choices (
     proposal_id INTEGER PRIMARY KEY REFERENCES proposals(id),
@@ -140,6 +153,153 @@ class Store:
             [row["menu"] for row in excluded],
             suppressed,
         )
+
+    @staticmethod
+    def _queue_household_response(
+        db: sqlite3.Connection, source_message_id: int, payload: dict[str, Any]
+    ) -> int | None:
+        row = db.execute(
+            """
+            INSERT OR IGNORE INTO household_requests(source_message_id, payload, nonce)
+            VALUES (?, ?, ?) RETURNING id
+            """,
+            (
+                source_message_id,
+                json.dumps(payload, ensure_ascii=False),
+                uuid.uuid4().hex[:24],
+            ),
+        ).fetchone()
+        return row["id"] if row is not None else None
+
+    def queue_household_change(
+        self, source_message_id: int, text: str, change: HouseholdChange
+    ) -> bool:
+        with self.transaction(write=True) as db:
+            payload = asdict(change)
+            request_id = self._queue_household_response(db, source_message_id, payload)
+            if request_id is None:
+                self._log(
+                    db,
+                    "household",
+                    "household_input_duplicate",
+                    {"source_message_id": source_message_id},
+                )
+                return False
+            self._log(
+                db,
+                "household",
+                "household_change_proposed",
+                {"request_id": request_id, "input": text, "change": payload},
+            )
+            return True
+
+    def queue_clarification(
+        self, source_message_id: int, text: str, reference_id: int | None
+    ) -> bool:
+        with self.transaction(write=True) as db:
+            if db.execute(
+                "SELECT 1 FROM correction_receipts WHERE message_id = ?",
+                (source_message_id,),
+            ).fetchone():
+                return False
+            referenced = db.execute(
+                "SELECT payload FROM household_requests WHERE message_id = ?",
+                (reference_id,),
+            ).fetchone()
+            if (
+                referenced
+                and json.loads(referenced["payload"])["kind"] == "clarification"
+            ):
+                return False
+            payload = {"kind": "clarification", "label": CLARIFICATION}
+            request_id = self._queue_household_response(db, source_message_id, payload)
+            if request_id is None:
+                return False
+            self._log(
+                db,
+                "household",
+                "household_clarification_requested",
+                {"request_id": request_id, "input": text},
+            )
+            return True
+
+    def household_updates(self) -> HouseholdUpdates:
+        with self.transaction() as db:
+            rows = db.execute(
+                "SELECT payload FROM household_requests WHERE decision = 'confirm' ORDER BY applied_order"
+            ).fetchall()
+        return HouseholdUpdates(
+            [HouseholdChange(**json.loads(row["payload"])) for row in rows]
+        )
+
+    def answer_household_change(
+        self, request_id: int, message_id: int, confirm: bool
+    ) -> bool:
+        with self.transaction(write=True) as db:
+            row = db.execute(
+                "SELECT payload, decision FROM household_requests WHERE id = ? AND message_id = ? AND state = 'sent'",
+                (request_id, message_id),
+            ).fetchone()
+            if row is None:
+                return False
+            payload = json.loads(row["payload"])
+            if payload["kind"] == "clarification":
+                return False
+            if row["decision"] is not None:
+                self._log(
+                    db,
+                    "household",
+                    "household_answer_duplicate",
+                    {"request_id": request_id},
+                )
+                return False
+            if confirm:
+                db.execute(
+                    """
+                    UPDATE household_requests SET decision = 'confirm',
+                    applied_order = (SELECT coalesce(max(applied_order), 0) + 1 FROM household_requests)
+                    WHERE id = ?
+                    """,
+                    (request_id,),
+                )
+            else:
+                db.execute(
+                    "UPDATE household_requests SET decision = 'reject' WHERE id = ?",
+                    (request_id,),
+                )
+            self._log(
+                db,
+                "household",
+                "household_change_confirmed"
+                if confirm
+                else "household_change_rejected",
+                {
+                    "request_id": request_id,
+                    "answer": "맞아요" if confirm else "아니에요",
+                    "change": payload,
+                },
+            )
+            return True
+
+    def _take_household_delivery(self, db: sqlite3.Connection) -> dict[str, Any] | None:
+        row = db.execute(
+            "SELECT id, payload, nonce FROM household_requests WHERE state = 'pending' ORDER BY id LIMIT 1"
+        ).fetchone()
+        if row is None:
+            return None
+        db.execute(
+            "UPDATE household_requests SET state = 'sending', attempted_at = ? WHERE id = ?",
+            (datetime.now(UTC).isoformat(), row["id"]),
+        )
+        payload = json.loads(row["payload"])
+        kind = "clarification" if payload["kind"] == "clarification" else "household"
+        self._log(
+            db,
+            "household",
+            "delivery_started",
+            {"kind": kind, "request_id": row["id"]},
+        )
+        return {**dict(row), "kind": kind, "payload": payload}
 
     def preferences(self) -> list[str]:
         with self.transaction() as db:
@@ -370,7 +530,7 @@ class Store:
                 WHERE o.state = 'pending' ORDER BY o.id LIMIT 1
             """).fetchone()
             if row is None:
-                return None
+                return self._take_household_delivery(db)
             db.execute(
                 "UPDATE outbox SET state = 'sending', attempted_at = ? WHERE id = ?",
                 (datetime.now(UTC).isoformat(), row["id"]),
@@ -390,6 +550,31 @@ class Store:
         self, delivery: dict[str, Any], message_id: int | None, error: str | None = None
     ) -> None:
         with self.transaction(write=True) as db:
+            if delivery["kind"] in ("household", "clarification"):
+                result = db.execute(
+                    "UPDATE household_requests SET state = ?, message_id = ? WHERE id = ? AND state = 'sending'",
+                    (
+                        "sent" if message_id is not None else "failed",
+                        message_id,
+                        delivery["id"],
+                    ),
+                )
+                if result.rowcount:
+                    self._log(
+                        db,
+                        "household",
+                        "delivered" if message_id is not None else "held",
+                        {
+                            "kind": delivery["kind"],
+                            "request_id": delivery["id"],
+                            **(
+                                {"message_id": message_id}
+                                if message_id is not None
+                                else {"reason": error}
+                            ),
+                        },
+                    )
+                return
             result = db.execute(
                 "UPDATE outbox SET state = ?, message_id = ? WHERE id = ? AND state = 'sending'",
                 (
@@ -417,6 +602,26 @@ class Store:
     def hold_interrupted_deliveries(self) -> None:
         cutoff = (datetime.now(UTC) - timedelta(minutes=2)).isoformat()
         with self.transaction(write=True) as db:
+            requests = db.execute(
+                """
+                UPDATE household_requests SET state = 'failed'
+                WHERE state = 'sending' AND attempted_at < ? RETURNING id, payload
+                """,
+                (cutoff,),
+            ).fetchall()
+            for request in requests:
+                self._log(
+                    db,
+                    "household",
+                    "held",
+                    {
+                        "kind": "clarification"
+                        if json.loads(request["payload"])["kind"] == "clarification"
+                        else "household",
+                        "request_id": request["id"],
+                        "reason": "확인 질문 발송 중 중단되어 자동으로 다시 보내지 않았어요.",
+                    },
+                )
             rows = db.execute(
                 """
                 UPDATE outbox SET state = 'failed'

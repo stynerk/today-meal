@@ -1,0 +1,86 @@
+{
+  "case": "07-text-planned-silence",
+  "summary": "가상 사용자가 글로 알려 준 저녁 일정을 ‘맞아요’로 확인한 뒤, 17시 이벤트에서 도구 호출과 제안 발송을 생략했습니다.",
+  "source": "synthetic-replay",
+  "discord": "simulated",
+  "model": "not-called",
+  "planned_meals": [],
+  "trace": [
+    {
+      "sequence": 1,
+      "event_key": "household",
+      "action": "household_change_proposed",
+      "details": {
+        "request_id": 1,
+        "input": "오늘 저녁은 버섯죽으로 정했어요.",
+        "change": {
+          "kind": "planned",
+          "key": "2026-12-13:dinner",
+          "label": "2026-12-13 저녁 알림을 건너뛸까요? (버섯죽으로 정했어요)",
+          "remove": false,
+          "reason": "버섯죽으로 정했어요",
+          "away_dish": ""
+        }
+      }
+    },
+    {
+      "sequence": 2,
+      "event_key": "household",
+      "action": "delivery_started",
+      "details": {
+        "kind": "household",
+        "request_id": 1
+      }
+    },
+    {
+      "sequence": 3,
+      "event_key": "household",
+      "action": "delivered",
+      "details": {
+        "kind": "household",
+        "request_id": 1,
+        "message_id": 1001
+      }
+    },
+    {
+      "sequence": 4,
+      "event_key": "household",
+      "action": "household_change_confirmed",
+      "details": {
+        "request_id": 1,
+        "answer": "맞아요",
+        "change": {
+          "kind": "planned",
+          "key": "2026-12-13:dinner",
+          "label": "2026-12-13 저녁 알림을 건너뛸까요? (버섯죽으로 정했어요)",
+          "remove": false,
+          "reason": "버섯죽으로 정했어요",
+          "away_dish": ""
+        }
+      }
+    },
+    {
+      "sequence": 5,
+      "event_key": "2026-12-13:dinner",
+      "action": "event_received",
+      "details": {
+        "input": {
+          "scheduled_at": "2026-12-13T17:00:00+09:00",
+          "meal": "dinner",
+          "meal_date": "2026-12-13"
+        },
+        "mode": "replay"
+      }
+    },
+    {
+      "sequence": 6,
+      "event_key": "2026-12-13:dinner",
+      "action": "held",
+      "details": {
+        "reason": "버섯죽으로 정했어요",
+        "source": "confirmed_planned_meal"
+      }
+    }
+  ],
+  "shopping_list": []
+}
