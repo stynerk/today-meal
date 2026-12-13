@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
@@ -89,6 +90,23 @@ class MealProposal(StrictModel):
         ):
             raise ValueError("재료를 중복 입력할 수 없습니다.")
         return self
+
+
+class MealRevision(MealProposal):
+    preference: Line | None = Field(
+        default=None,
+        description="이번 답장에 명시된 지속적 식단 선호를 익명으로 요약한 한 줄",
+    )
+    preference_evidence: Line | None = Field(
+        default=None,
+        description="지속적인 선호라고 볼 수 있는 답장 속 정확한 짧은 인용",
+    )
+
+
+@dataclass(frozen=True)
+class MealCorrection:
+    text: str
+    original: MealProposal
 
 
 def normalized(text: str) -> str:
