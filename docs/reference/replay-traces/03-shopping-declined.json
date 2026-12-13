@@ -1,0 +1,168 @@
+{
+  "case": "03-shopping-declined",
+  "summary": "17시 저녁 제안의 장보기 질문에 가상 사용자가 거절해, 필요한 우유를 장보기 목록에 추가하지 않았습니다.",
+  "source": "synthetic-replay",
+  "discord": "simulated",
+  "model": "synthetic-response",
+  "planned_meals": [],
+  "trace": [
+    {
+      "sequence": 1,
+      "event_key": "2026-12-13:dinner",
+      "action": "event_received",
+      "details": {
+        "input": {
+          "scheduled_at": "2026-12-13T17:00:00+09:00",
+          "meal": "dinner",
+          "meal_date": "2026-12-13"
+        },
+        "mode": "replay"
+      }
+    },
+    {
+      "sequence": 2,
+      "event_key": "2026-12-13:dinner",
+      "action": "tool_called",
+      "details": {
+        "tool": "read_household",
+        "result": {
+          "inventory": {
+            "confirmed": [
+              "감자",
+              "양파",
+              "귀리",
+              "배"
+            ],
+            "uncertain": [
+              "파슬리"
+            ],
+            "freezer": []
+          },
+          "preferences": [
+            "가상 예제의 가족은 담백하고 부드러운 음식을 선호해요."
+          ],
+          "recent_feedback": [],
+          "excluded_menus": []
+        }
+      }
+    },
+    {
+      "sequence": 3,
+      "event_key": "2026-12-13:dinner",
+      "action": "tool_called",
+      "details": {
+        "tool": "MealProposal",
+        "status": "validated"
+      }
+    },
+    {
+      "sequence": 4,
+      "event_key": "2026-12-13:dinner",
+      "action": "proposal_prepared",
+      "details": {
+        "proposal_id": 1,
+        "proposal": {
+          "menu": "감자 수프",
+          "reason": "가상 재고의 감자와 양파를 써서 한 냄비로 준비할 수 있어요.",
+          "minutes": 20,
+          "steps": [
+            "감자와 양파를 잘게 썰어요.",
+            "물에 넣고 부드러워질 때까지 끓여요.",
+            "우유를 넣고 갈아요."
+          ],
+          "ingredients": [
+            "감자",
+            "양파",
+            "우유"
+          ],
+          "event": {
+            "scheduled_at": "2026-12-13T17:00:00+09:00",
+            "meal": "dinner",
+            "meal_date": "2026-12-13"
+          },
+          "available": [
+            "감자",
+            "양파"
+          ],
+          "missing": [
+            "우유"
+          ],
+          "uncertain": [],
+          "shopping_items": [
+            {
+              "key": "우유",
+              "name": "우유",
+              "needed_on": "2026-12-13"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "sequence": 5,
+      "event_key": "2026-12-13:dinner",
+      "action": "delivery_started",
+      "details": {
+        "kind": "menu",
+        "proposal_id": 1
+      }
+    },
+    {
+      "sequence": 6,
+      "event_key": "2026-12-13:dinner",
+      "action": "delivered",
+      "details": {
+        "kind": "menu",
+        "proposal_id": 1,
+        "message_id": 1001
+      }
+    },
+    {
+      "sequence": 7,
+      "event_key": "2026-12-13:dinner",
+      "action": "menu_accepted",
+      "details": {
+        "proposal_id": 1,
+        "menu": "감자 수프",
+        "synthetic_user_response": "이대로 할게요"
+      }
+    },
+    {
+      "sequence": 8,
+      "event_key": "2026-12-13:dinner",
+      "action": "delivery_started",
+      "details": {
+        "kind": "shopping",
+        "proposal_id": 1
+      }
+    },
+    {
+      "sequence": 9,
+      "event_key": "2026-12-13:dinner",
+      "action": "delivered",
+      "details": {
+        "kind": "shopping",
+        "proposal_id": 1,
+        "message_id": 1002
+      }
+    },
+    {
+      "sequence": 10,
+      "event_key": "2026-12-13:dinner",
+      "action": "shopping_declined",
+      "details": {
+        "proposal_id": 1,
+        "items": [
+          {
+            "key": "우유",
+            "name": "우유",
+            "needed_on": "2026-12-13"
+          }
+        ],
+        "reason": "가상 사용자가 장보기 추가를 거절했습니다.",
+        "synthetic_user_response": "담지 않기"
+      }
+    }
+  ],
+  "shopping_list": []
+}

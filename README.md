@@ -56,7 +56,28 @@ python -m meal_alert replay --at 2026-12-13T17:00:00+09:00 --scenario correction
 python -m meal_alert replay --at 2026-12-13T17:00:00+09:00 --scenario correction-one-off --data-dir "$(mktemp -d)"
 ```
 
-## 4. 실전 시작
+## 4. 제출용 실행 기록
+
+각 Markdown의 첫 문장은 입력과 결과를 요약합니다. 아래에서 판단의 흐름을 읽거나 같은 기록을 JSON으로 확인할 수 있습니다.
+
+| 사례 | Markdown | JSON |
+|---|---|---|
+| 저녁 메뉴 제안과 선택 | [읽기](docs/reference/replay-traces/01-action.md) | [데이터](docs/reference/replay-traces/01-action.json) |
+| 장보기 승인 | [읽기](docs/reference/replay-traces/02-shopping-approved.md) | [데이터](docs/reference/replay-traces/02-shopping-approved.json) |
+| 장보기 거절 | [읽기](docs/reference/replay-traces/03-shopping-declined.md) | [데이터](docs/reference/replay-traces/03-shopping-declined.json) |
+| 오늘은 안 해요 | [읽기](docs/reference/replay-traces/04-deferred.md) | [데이터](docs/reference/replay-traces/04-deferred.json) |
+| 이미 정한 끼니의 침묵 | [읽기](docs/reference/replay-traces/05-silence.md) | [데이터](docs/reference/replay-traces/05-silence.json) |
+| 글 답장으로 취향 확인과 다음 끼니 반영 | [읽기](docs/reference/replay-traces/06-preference.md) | [데이터](docs/reference/replay-traces/06-preference.json) |
+
+1절 설치 후 저장소 루트에서 다음 명령으로 기록 12개를 다시 만듭니다.
+
+```sh
+python -m meal_alert export-traces
+```
+
+기록은 저장소에 포함된 가상 입력과 사례별 임시 DB로 생성합니다. 메뉴를 판단하는 사례는 Deep Agents 그래프와 로컬 읽기 도구를 실행하며 모델 응답과 Discord 발송은 모의로 처리합니다. 외부 서비스 키 없이 재생할 수 있습니다. 자료에는 재생한 이벤트 시각과 발생 순서가 들어갑니다. 출력을 따로 저장하려면 `--output-dir PATH`를 지정합니다.
+
+## 5. 실전 시작
 
 저장소 밖의 비공개 디렉터리에 `household.json`을 둡니다. 아래는 가상 입력입니다. 확실한 재고와 사진으로만 추정한 재고를 따로 적습니다. 유통기한이나 사용 가능 여부는 실제 재고를 확인해서 입력합니다.
 
@@ -87,7 +108,7 @@ python -m meal_alert run --data-dir "$MEAL_DATA_DIR"
 
 `history`에서 시간 이벤트, 읽은 자료와 도구, 글 답장, 메뉴를 고친 이유, 취향과 장보기 승인 결과를 확인할 수 있습니다. 승인 목록은 `shopping`으로 조회합니다. 가상 재생은 별도 DB를 쓰며, 조회할 때 `--replay`를 붙입니다. 제출용 증거에는 재생으로 만든 가상 기록을 사용합니다.
 
-## 5. 테스트
+## 6. 테스트
 
 ```sh
 python -m unittest discover -s tests -v

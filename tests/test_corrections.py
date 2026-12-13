@@ -133,6 +133,7 @@ class CorrectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.shopping(), [])
         reads, recipe = await self.next_meal()
         self.assertIn(SEPARATE_BROCCOLI, reads)
+        self.assertIn("두부 양파 덮밥과 데친 브로콜리", recipe)
         self.assertIn("브로콜리를 데쳐 별도 접시에 내요.", recipe)
         trace = {entry["action"]: entry["details"] for entry in self.store.audit()}
         self.assertEqual(trace["text_reply_received"]["reply"], DURABLE_REPLY)
@@ -149,6 +150,7 @@ class CorrectionTests(unittest.IsolatedAsyncioTestCase):
         )
         reads, recipe = await self.next_meal()
         self.assertNotIn(SEPARATE_BROCCOLI, reads)
+        self.assertIn("양파 브로콜리 덮밥", recipe)
         self.assertIn("브로콜리를 밥에 섞어요.", recipe)
         self.assertIn(
             "preference_declined", [item["action"] for item in self.store.audit()]
