@@ -155,9 +155,11 @@ class MealService:
     ) -> bool:
         if change := classify(text, today or datetime.now(KST).date()):
             return self.store.queue_household_change(message_id, text, change)
-        if reference_id is None:
+        if reference_id is not None and self.text_reply(reference_id, message_id, text):
+            return True
+        if not text.strip():
             return False
-        return self.text_reply(reference_id, message_id, text)
+        return self.store.queue_clarification(message_id, text, reference_id)
 
     def text_reply(self, reference_id: int, reply_id: int, text: str) -> bool:
         text = text.strip()

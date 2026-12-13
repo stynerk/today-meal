@@ -94,7 +94,7 @@ async def run_household_replay(
     lunch = MealEvent(scheduled_at=when, meal="lunch", meal_date=sunday)
     inputs = (
         (1, "오늘 점심은 버섯국이라 패스해도 돼", False),
-        (2, "버섯국은 매주 일요일 점심에 밖에서 먹는 거라 집엔 없어", True),
+        (2, "버섯국은 매주 일요일 점심에 ~ 주는 거라 집엔 없어", True),
         (3, "지금은 유부초밥 키트 있다", True),
     )
     base = Household.model_validate_json(household.read_text(encoding="utf-8")).pantry

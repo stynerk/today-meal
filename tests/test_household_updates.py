@@ -40,6 +40,21 @@ class HouseholdParserTests(unittest.TestCase):
             (ADD, "inventory", "유부초밥키트", False, ""),
             (REMOVE, "inventory", "유부초밥키트", True, ""),
             ("집에 국이 남았어요", "inventory", "국", False, ""),
+            (
+                "미역국은 매주 일요일 점심에 모임에서 나오는 거라 집에는 그 국이 없어요",
+                "recurring",
+                "6:lunch",
+                False,
+                "미역국",
+            ),
+            (
+                "미역국은 매주 일요일 점심에 모임에서 주시는 거여서 집에 없어요",
+                "recurring",
+                "6:lunch",
+                False,
+                "미역국",
+            ),
+            ("토요일 저녁엔 매번 외식이야", "recurring", "5:dinner", False, ""),
         )
         for text, kind, key, remove, away_dish in cases:
             with self.subTest(text=text):
@@ -56,6 +71,10 @@ class HouseholdParserTests(unittest.TestCase):
             "식당에 유부초밥 키트가 있어",
             "오늘 저녁 외식 안 해요",
             "매주 일요일 점심에 밖에서 안 먹어요",
+            "미역국은 매주 일요일 점심에 모임에서 안 주는 거라 집엔 없어",
+            "미역국은 매주 일요일 점심에 모임에서 주는 거라 집엔 없을 때도 있어",
+            "미역국은 매주 일요일 점심에 모임에서 주는 거라 집엔 없지 않아",
+            "미역국은 매주 일요일 점심에 모임에서 주는 거라 집엔 칼이 없어",
             "키트가 있어요?",
             "유부초밥 키트랑 떡이 있어",
             "이번 주 일요일 반복 일정 취소해 주세요",
@@ -251,6 +270,158 @@ class HouseholdUpdateTests(unittest.IsolatedAsyncioTestCase):
             interaction.message.id = 2001
             await button.callback(interaction)
             self.assertIn("유부초밥키트", self.store.household_updates().inventory)
+
+    async def test_review_examples_reach_discord_confirmation_and_apply_only_after_it(
+        self,
+    ):
+        bot = MealBot(self.service, channel_id=99, owner_id=88)
+        self.addAsyncCleanup(bot.close)
+        channel = SimpleNamespace(id=99, send=AsyncMock())
+        examples = (
+            (
+                "미역국은 매주 일요일 점심에 가는 모임에서 주는 거라 집엔 없어",
+                ("매주 일요일 점심", "건너뛰고", "‘미역국’ 재고가 집에 없다고"),
+                "recurring",
+                "6:lunch",
+            ),
+            (
+                "미역국은 매주 일요일 점심에 ~ 주는 거라 집엔 없어",
+                ("매주 일요일 점심", "‘미역국’ 재고가 집에 없다고"),
+                "recurring",
+                "6:lunch",
+            ),
+            (PLANNED, ("점심 알림", "건너뛸까요"), "planned", None),
+            (ADD, ("‘유부초밥 키트’ 재고를 추가할까요",), "inventory", "유부초밥키트"),
+            (
+                "일요일 점심은 매주 밖에서 먹어",
+                ("매주 일요일 점심", "건너뛸까요"),
+                "recurring",
+                "6:lunch",
+            ),
+            (
+                "토요일 저녁은 매번 외식이야",
+                ("매주 토요일 저녁", "건너뛸까요"),
+                "recurring",
+                "5:dinner",
+            ),
+        )
+        with patch.object(bot, "private_channel", return_value=channel):
+            for index, (body, parts, kind, expected_key) in enumerate(
+                examples, start=1
+            ):
+                with self.subTest(body=body):
+                    channel.send.return_value = SimpleNamespace(id=1000 + index)
+                    message = SimpleNamespace(
+                        id=index,
+                        author=SimpleNamespace(id=88, bot=False),
+                        channel=channel,
+                        reference=None,
+                        content=body,
+                        type=discord.MessageType.default,
+                    )
+                    await bot.on_message(cast(discord.Message, message))
+                    self.assertEqual(channel.send.call_count, index)
+                    args, kwargs = channel.send.call_args
+                    for part in parts:
+                        self.assertIn(part, args[0])
+                    self.assertEqual(
+                        [item.item.label for item in kwargs["view"].children],
+                        ["맞아요", "아니에요"],
+                    )
+                    proposed = next(
+                        row["details"]
+                        for row in reversed(self.store.audit())
+                        if row["action"] == "household_change_proposed"
+                    )
+                    self.assertEqual(proposed["change"]["kind"], kind)
+                    if expected_key is not None:
+                        self.assertEqual(proposed["change"]["key"], expected_key)
+                    if index == 1:
+                        self.assertEqual(self.store.household_updates().inventory, {})
+                        self.assertIsNone(
+                            self.store.household_updates().hold_reason(LUNCH)
+                        )
+                        self.assertTrue(
+                            self.store.answer_household_change(
+                                proposed["request_id"], 1000 + index, True
+                            )
+                        )
+                        updates = self.store.household_updates()
+                        self.assertEqual(
+                            updates.pantry(Pantry(confirmed=["미역국"])).confirmed, []
+                        )
+                        self.assertEqual(
+                            updates.hold_reason(LUNCH),
+                            (
+                                "confirmed_recurring_meal",
+                                "가는 모임에서 주는 거라 집엔 없어",
+                            ),
+                        )
+
+    async def test_unknown_asks_once_and_understood_followup_gets_confirmation(self):
+        bot = MealBot(self.service, channel_id=99, owner_id=88)
+        self.addAsyncCleanup(bot.close)
+        channel = SimpleNamespace(id=99, send=AsyncMock())
+        author = SimpleNamespace(id=88, bot=False)
+        first = {
+            "id": 1,
+            "author": author,
+            "channel": channel,
+            "reference": None,
+            "content": "지난번 거 그대로 할까",
+            "type": discord.MessageType.default,
+        }
+        followup = first | {
+            "id": 2,
+            "reference": SimpleNamespace(channel_id=99, message_id=1001),
+            "type": discord.MessageType.reply,
+            "content": "그때랑 비슷하게요",
+        }
+
+        async def receive(data):
+            await bot.on_message(cast(discord.Message, SimpleNamespace(**data)))
+
+        with patch.object(bot, "private_channel", return_value=channel):
+            await receive(first | {"author": SimpleNamespace(id=87, bot=False)})
+            await receive(first | {"channel": SimpleNamespace(id=98)})
+            channel.send.assert_not_called()
+            channel.send.return_value = SimpleNamespace(id=1001)
+            await receive(first)
+            args, kwargs = channel.send.call_args
+            self.assertIn("일정이나 재고로 기억할까요?", args[0])
+            self.assertIn("유부초밥 키트 있어요", args[0])
+            self.assertNotIn("view", kwargs)
+            request_id = self.store.audit()[0]["details"]["request_id"]
+            self.assertFalse(self.store.answer_household_change(request_id, 1001, True))
+            self.service.store = Store(self.path)
+            await receive(first)
+            await receive(followup)
+            channel.send.assert_called_once()
+            channel.send.return_value = SimpleNamespace(id=1002)
+            await receive(followup | {"id": 3, "content": ADD})
+            self.assertEqual(channel.send.call_count, 2)
+            self.assertIn("view", channel.send.call_args.kwargs)
+        self.assertEqual(self.store.household_updates().inventory, {})
+        entries = [
+            row
+            for row in self.store.audit()
+            if row["action"] == "household_clarification_requested"
+        ]
+        self.assertEqual(
+            [row["details"]["input"] for row in entries], [first["content"]]
+        )
+        self.model.assert_not_called()
+
+    async def test_pending_clarification_delivers_after_store_restart(self):
+        self.assertTrue(self.service.handle_text(1, "지난번 거 그대로요"))
+        reopened = Store(self.path)
+        sent = AsyncMock(return_value=1001)
+        await dispatch_pending(reopened, sent)
+        await dispatch_pending(reopened, sent)
+        sent.assert_awaited_once()
+        delivery, question = sent.call_args.args
+        self.assertEqual(delivery["kind"], "clarification")
+        self.assertIn("일정이나 재고로 기억할까요?", question)
 
     async def test_fictional_replay_excludes_outside_soup_and_uses_confirmed_kit(self):
         when = datetime.fromisoformat("2026-12-14T17:00:00+09:00")

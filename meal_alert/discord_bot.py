@@ -233,6 +233,9 @@ class MealBot(discord.Client):
 
     async def send_meal(self, message: dict[str, Any], content: str) -> int:
         channel = self.private_channel()
+        if message["kind"] == "clarification":
+            sent = await channel.send(content, nonce=message["nonce"])
+            return sent.id
         if message["kind"] == "household":
             view = discord.ui.View(timeout=None)
             for confirm, _ in HOUSEHOLD_BUTTONS:

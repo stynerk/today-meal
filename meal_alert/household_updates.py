@@ -11,12 +11,17 @@ ChangeKind = Literal["planned", "recurring", "inventory"]
 MEALS = {"아침": "breakfast", "점심": "lunch", "저녁": "dinner"}
 WEEKDAYS = "월화수목금토일"
 FOOD = r"[가-힣A-Za-z0-9][가-힣A-Za-z0-9 ()·-]{0,39}?"
+FREQUENCY = r"매주|매번"
+DISH_TOPIC = rf"(?:(?P<dish>{FOOD})(?:은|는)\s+)?"
 REPEATED = r"(?P<day>[월화수목금토일])요일\s*(?P<meal>아침|점심|저녁)"
 RECURRING_CANCEL = re.compile(
     rf"^(?:매주\s*)?{REPEATED}\s*(?:외식\s*)?(?:반복\s*)?일정(?:을|은)?\s*(?:해제|취소)(?:해\s*줘(?:요)?|해\s*주세요|할게요)?$"
 )
 RECURRING_ADD = re.compile(
-    rf"^(?:(?P<dish>{FOOD})(?:은|는)\s+)?매주\s*{REPEATED}(?:에|은|는)?\s*(?P<reason>.+)$"
+    rf"^{DISH_TOPIC}(?:{FREQUENCY})\s*{REPEATED}(?:에는|엔|에|은|는)?\s*(?P<reason>.+)$"
+)
+RECURRING_MEAL_FIRST = re.compile(
+    rf"^{DISH_TOPIC}{REPEATED}(?:에는|엔|에|은|는)?\s+(?:{FREQUENCY})\s*(?P<reason>.+)$"
 )
 PLANNED = re.compile(
     r"^(?:(?P<day>오늘|내일|모레|\d{4}-\d{2}-\d{2})\s*)?(?P<meal>아침|점심|저녁)(?:은|는|에)?\s+(?P<reason>.+)$"
@@ -34,7 +39,17 @@ REMOVE = re.compile(
 UNSAFE_CONTEXT = re.compile(
     r"\?|？|\n|[;,]|이번\s*주|아마|같아|있으면|없으면|아니면|그리고|혹시|먹었으니"
 )
-ABSENT_AT_HOME = re.compile(r"집(?:에는|엔|에)\s*없")
+ABSENT_AT_HOME = re.compile(
+    r"집(?:에는|엔|에)\s*(?:그\s*(?:음식|국|메뉴)(?:이|가)\s*)?없(?:어(?:요)?|다|습니다|네(?:요)?|음)$"
+)
+SERVED_AT_MEAL = re.compile(
+    r"(?<![가-힣])(?:주(?:시?는\s*(?:거라|거여서|것이라|곳이라)|기\s*때문에|셔서)|나오(?:는\s*(?:거라|거여서|것이라)|니까))"
+)
+NEGATIVE_SERVING = re.compile(r"(?:안|못)\s*(?:주|나오)|(?:주|나오)지\s*(?:않|못)")
+CLARIFICATION = (
+    "일정이나 재고로 기억할까요? 이 메시지에 ‘오늘 저녁 외식’, "
+    "‘매주 일요일 점심 외식’, ‘유부초밥 키트 있어요’처럼 답장해 주세요."
+)
 
 
 @dataclass(frozen=True)
@@ -69,16 +84,31 @@ def classify(text: str, today: date) -> HouseholdChange | None:
             f"매주 {day}요일 {meal} 반복 일정을 해제할까요?",
             remove=True,
         )
-    if (match := RECURRING_ADD.fullmatch(text)) and _reason(match["reason"]):
+    if match := RECURRING_ADD.fullmatch(text) or RECURRING_MEAL_FIRST.fullmatch(text):
         day, meal, reason = match["day"], match["meal"], match["reason"]
-        away_dish = (match["dish"] or "").strip() if re.search(AWAY, reason) else ""
-        return HouseholdChange(
-            "recurring",
-            f"{WEEKDAYS.index(day)}:{MEALS[meal]}",
-            f"매주 {day}요일 {meal} 알림을 건너뛸까요? ({reason})",
-            reason=reason,
-            away_dish=away_dish,
+        dish = (match["dish"] or "").strip()
+        absent = bool(dish and ABSENT_AT_HOME.search(reason))
+        served = (
+            absent
+            and len(reason) <= 140
+            and bool(SERVED_AT_MEAL.search(reason))
+            and not NEGATIVE_SERVING.search(reason)
         )
+        if _reason(reason) or served:
+            away_dish = dish if re.search(AWAY, reason) or served else ""
+            label = f"매주 {day}요일 {meal} 알림을 건너뛸까요? ({reason})"
+            if away_dish and absent:
+                label = (
+                    f"매주 {day}요일 {meal} 알림을 건너뛰고 "
+                    f"‘{away_dish}’ 재고가 집에 없다고 기록할까요?"
+                )
+            return HouseholdChange(
+                "recurring",
+                f"{WEEKDAYS.index(day)}:{MEALS[meal]}",
+                label,
+                reason=reason,
+                away_dish=away_dish,
+            )
     if (match := PLANNED.fullmatch(text)) and _reason(match["reason"]):
         day, meal, reason = match["day"] or "오늘", match["meal"], match["reason"]
         offsets = {"오늘": 0, "내일": 1, "모레": 2}

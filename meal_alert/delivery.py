@@ -13,7 +13,7 @@ Send = Callable[[dict[str, Any], str], Awaitable[int]]
 async def dispatch_pending(store: Store, send: Send) -> None:
     store.hold_interrupted_deliveries()
     while (message := store.take_delivery()) is not None:
-        if message["kind"] == "household":
+        if message["kind"] in ("household", "clarification"):
             content = message["payload"]["label"]
         elif message["kind"] == "menu":
             content = format_proposal(message["payload"])

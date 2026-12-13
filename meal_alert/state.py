@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from .domain import MealEvent, MealProposal
-from .household_updates import HouseholdChange, HouseholdUpdates
+from .household_updates import CLARIFICATION, HouseholdChange, HouseholdUpdates
 
 Action = Literal[
     "accept", "alternate", "skip", "approve", "decline", "remember", "once"
@@ -154,23 +154,30 @@ class Store:
             suppressed,
         )
 
+    @staticmethod
+    def _queue_household_response(
+        db: sqlite3.Connection, source_message_id: int, payload: dict[str, Any]
+    ) -> int | None:
+        row = db.execute(
+            """
+            INSERT OR IGNORE INTO household_requests(source_message_id, payload, nonce)
+            VALUES (?, ?, ?) RETURNING id
+            """,
+            (
+                source_message_id,
+                json.dumps(payload, ensure_ascii=False),
+                uuid.uuid4().hex[:24],
+            ),
+        ).fetchone()
+        return row["id"] if row is not None else None
+
     def queue_household_change(
         self, source_message_id: int, text: str, change: HouseholdChange
     ) -> bool:
         with self.transaction(write=True) as db:
             payload = asdict(change)
-            queued = db.execute(
-                """
-                INSERT OR IGNORE INTO household_requests(source_message_id, payload, nonce)
-                VALUES (?, ?, ?) RETURNING id
-                """,
-                (
-                    source_message_id,
-                    json.dumps(payload, ensure_ascii=False),
-                    uuid.uuid4().hex[:24],
-                ),
-            ).fetchone()
-            if queued is None:
+            request_id = self._queue_household_response(db, source_message_id, payload)
+            if request_id is None:
                 self._log(
                     db,
                     "household",
@@ -182,11 +189,37 @@ class Store:
                 db,
                 "household",
                 "household_change_proposed",
-                {
-                    "request_id": queued["id"],
-                    "input": text,
-                    "change": payload,
-                },
+                {"request_id": request_id, "input": text, "change": payload},
+            )
+            return True
+
+    def queue_clarification(
+        self, source_message_id: int, text: str, reference_id: int | None
+    ) -> bool:
+        with self.transaction(write=True) as db:
+            if db.execute(
+                "SELECT 1 FROM correction_receipts WHERE message_id = ?",
+                (source_message_id,),
+            ).fetchone():
+                return False
+            referenced = db.execute(
+                "SELECT payload FROM household_requests WHERE message_id = ?",
+                (reference_id,),
+            ).fetchone()
+            if (
+                referenced
+                and json.loads(referenced["payload"])["kind"] == "clarification"
+            ):
+                return False
+            payload = {"kind": "clarification", "label": CLARIFICATION}
+            request_id = self._queue_household_response(db, source_message_id, payload)
+            if request_id is None:
+                return False
+            self._log(
+                db,
+                "household",
+                "household_clarification_requested",
+                {"request_id": request_id, "input": text},
             )
             return True
 
@@ -208,6 +241,9 @@ class Store:
                 (request_id, message_id),
             ).fetchone()
             if row is None:
+                return False
+            payload = json.loads(row["payload"])
+            if payload["kind"] == "clarification":
                 return False
             if row["decision"] is not None:
                 self._log(
@@ -240,7 +276,7 @@ class Store:
                 {
                     "request_id": request_id,
                     "answer": "맞아요" if confirm else "아니에요",
-                    "change": json.loads(row["payload"]),
+                    "change": payload,
                 },
             )
             return True
@@ -255,13 +291,15 @@ class Store:
             "UPDATE household_requests SET state = 'sending', attempted_at = ? WHERE id = ?",
             (datetime.now(UTC).isoformat(), row["id"]),
         )
+        payload = json.loads(row["payload"])
+        kind = "clarification" if payload["kind"] == "clarification" else "household"
         self._log(
             db,
             "household",
             "delivery_started",
-            {"kind": "household", "request_id": row["id"]},
+            {"kind": kind, "request_id": row["id"]},
         )
-        return {**dict(row), "kind": "household", "payload": json.loads(row["payload"])}
+        return {**dict(row), "kind": kind, "payload": payload}
 
     def preferences(self) -> list[str]:
         with self.transaction() as db:
@@ -512,7 +550,7 @@ class Store:
         self, delivery: dict[str, Any], message_id: int | None, error: str | None = None
     ) -> None:
         with self.transaction(write=True) as db:
-            if delivery["kind"] == "household":
+            if delivery["kind"] in ("household", "clarification"):
                 result = db.execute(
                     "UPDATE household_requests SET state = ?, message_id = ? WHERE id = ? AND state = 'sending'",
                     (
@@ -527,7 +565,7 @@ class Store:
                         "household",
                         "delivered" if message_id is not None else "held",
                         {
-                            "kind": "household",
+                            "kind": delivery["kind"],
                             "request_id": delivery["id"],
                             **(
                                 {"message_id": message_id}
@@ -567,7 +605,7 @@ class Store:
             requests = db.execute(
                 """
                 UPDATE household_requests SET state = 'failed'
-                WHERE state = 'sending' AND attempted_at < ? RETURNING id
+                WHERE state = 'sending' AND attempted_at < ? RETURNING id, payload
                 """,
                 (cutoff,),
             ).fetchall()
@@ -577,7 +615,9 @@ class Store:
                     "household",
                     "held",
                     {
-                        "kind": "household",
+                        "kind": "clarification"
+                        if json.loads(request["payload"])["kind"] == "clarification"
+                        else "household",
                         "request_id": request["id"],
                         "reason": "확인 질문 발송 중 중단되어 자동으로 다시 보내지 않았어요.",
                     },
