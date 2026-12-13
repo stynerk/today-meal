@@ -66,7 +66,11 @@ class CorrectionReplayModel(ReplayModel):
                 else None,
             )
         separate = self.follow_up and SEPARATE_BROCCOLI in data["preferences"]
-        menu = "양파 브로콜리 덮밥" if self.follow_up else "두부 양파 덮밥"
+        menu = "두부 양파 덮밥"
+        if separate:
+            menu = "두부 양파 덮밥과 데친 브로콜리"
+        elif self.follow_up:
+            menu = "양파 브로콜리 덮밥"
         return MealProposal(
             menu=menu,
             minutes=15,
