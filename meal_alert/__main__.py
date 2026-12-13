@@ -3,7 +3,7 @@ import asyncio
 import json
 import logging
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -12,13 +12,23 @@ from langchain.chat_models import init_chat_model
 
 from .decision import replay_model
 from .delivery import dispatch_pending
-from .discord_bot import MENU_BUTTONS, SHOPPING_BUTTONS, MealBot
+from .discord_bot import MealBot, button_choices
 from .domain import Household, MealEvent
+from .replay_correction import DURABLE_REPLY, TEMPORARY_REPLY, CorrectionReplayModel
 from .service import MealService
 from .state import Store
 
 SAMPLE = Path(__file__).resolve().parent.parent / "examples" / "household.json"
-SCENARIOS = ("approve", "decline", "skip", "alternate", "no-shopping")
+CORRECTION_SAMPLE = SAMPLE.with_name("correction_household.json")
+CORRECTION_SCENARIOS = ("correction-remember", "correction-once", "correction-one-off")
+SCENARIOS = (
+    "approve",
+    "decline",
+    "skip",
+    "alternate",
+    "no-shopping",
+    *CORRECTION_SCENARIOS,
+)
 
 
 class ConfigurationError(Exception):
@@ -103,12 +113,17 @@ async def replay(
         raise ConfigurationError("재생 시각은 한국 시간 17:00 또는 22:00이어야 합니다.")
     path = external_path(data_dir / "replay.sqlite3")
     store = Store(path)
+    correcting = scenario in CORRECTION_SCENARIOS
+
+    def model_factory(current: MealEvent, alternate: bool):
+        if correcting:
+            return CorrectionReplayModel(follow_up=current.key != event.key)
+        return replay_model(current, alternate, scenario != "no-shopping")
+
     service = MealService(
         store,
-        SAMPLE,
-        lambda current, alternate: replay_model(
-            current, alternate, scenario != "no-shopping"
-        ),
+        CORRECTION_SAMPLE if correcting else SAMPLE,
+        model_factory,
         mode="replay",
     )
     sent: list[tuple[int, int, str]] = []
@@ -118,7 +133,7 @@ async def replay(
         message_id = 1000 + message["id"]
         kind = message["kind"]
         print(content)
-        labels = MENU_BUTTONS if kind == "menu" else SHOPPING_BUTTONS
+        labels = button_choices(kind, bool(message["payload"].get("preference")))
         print(" / ".join(label for _, label in labels))
         sent.append((message["proposal_id"], message_id, kind))
         return message_id
@@ -130,7 +145,31 @@ async def replay(
         return 1
     await dispatch_pending(store, simulated_discord)
     proposal_id, message_id, _ = sent[0]
-    if scenario == "skip":
+    trace_keys = {event.key}
+    if correcting:
+        reply = TEMPORARY_REPLY if scenario == "correction-one-off" else DURABLE_REPLY
+        print("가상 글 답장:", reply)
+        if not await asyncio.to_thread(
+            service.text_reply, message_id, 9000 + message_id, reply
+        ):
+            return 1
+        await dispatch_pending(store, simulated_discord)
+        proposal_id, message_id, _ = sent[-1]
+        if scenario != "correction-one-off":
+            action = "remember" if scenario == "correction-remember" else "once"
+            if not service.action(action, proposal_id, message_id):
+                return 1
+            print("취향 선택:", "기억하기" if action == "remember" else "이번만")
+        when_next = event.scheduled_at.replace(hour=22)
+        if event.meal == "breakfast":
+            when_next = (event.scheduled_at + timedelta(days=1)).replace(hour=17)
+        next_event = MealEvent.matching(when_next)
+        if next_event is None or not await asyncio.to_thread(
+            service.scheduled, next_event
+        ):
+            return 1
+        trace_keys.add(next_event.key)
+    elif scenario == "skip":
         service.action("skip", proposal_id, message_id)
     elif scenario == "alternate":
         await asyncio.to_thread(service.action, "alternate", proposal_id, message_id)
@@ -146,7 +185,7 @@ async def replay(
     print(
         "기록:",
         ", ".join(
-            row["action"] for row in store.audit() if row["event_key"] == event.key
+            row["action"] for row in store.audit() if row["event_key"] in trace_keys
         ),
     )
     return 0
@@ -208,6 +247,11 @@ def main() -> int:
         )
         MealBot(service, channel_id, owner_id).run(token, log_handler=None)
         return 0
+    except discord.PrivilegedIntentsRequired:
+        print(
+            "Discord Developer Portal의 Bot → Message Content Intent를 켠 뒤 다시 실행하세요."
+        )
+        return 1
     except (ConfigurationError, ValueError, discord.LoginFailure) as exc:
         if isinstance(exc, ConfigurationError):
             print(f"설정 확인: {exc}")

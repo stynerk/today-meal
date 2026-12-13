@@ -3,15 +3,18 @@ import sqlite3
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
-from .domain import MealEvent
+from .domain import MealEvent, MealProposal
 
-Action = Literal["accept", "alternate", "skip", "approve", "decline"]
+Action = Literal[
+    "accept", "alternate", "skip", "approve", "decline", "remember", "once"
+]
 MEAL_ACTIONS = frozenset(("accept", "alternate", "skip"))
 SHOP_ACTIONS = frozenset(("approve", "decline"))
+PREFERENCE_ACTIONS = frozenset(("remember", "once"))
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS slots (
@@ -47,6 +50,15 @@ CREATE TABLE IF NOT EXISTS trace (
     event_key TEXT NOT NULL,
     action TEXT NOT NULL,
     details TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS correction_receipts (
+    message_id INTEGER PRIMARY KEY,
+    proposal_id INTEGER NOT NULL REFERENCES proposals(id)
+);
+CREATE TABLE IF NOT EXISTS preference_choices (
+    proposal_id INTEGER PRIMARY KEY REFERENCES proposals(id),
+    summary TEXT NOT NULL,
+    decision TEXT CHECK(decision IN ('remember', 'once'))
 );
 """
 
@@ -129,6 +141,49 @@ class Store:
             suppressed,
         )
 
+    def preferences(self) -> list[str]:
+        with self.transaction() as db:
+            rows = db.execute("""
+                SELECT summary FROM preference_choices
+                WHERE decision = 'remember' GROUP BY summary ORDER BY MIN(proposal_id)
+            """).fetchall()
+        return [row["summary"] for row in rows]
+
+    def claim_correction(
+        self, reference_id: int, reply_id: int, text: str, *, today: date | None
+    ) -> tuple[int, MealEvent, MealProposal] | None:
+        with self.transaction(write=True) as db:
+            row = db.execute(
+                """
+                SELECT p.id, p.payload FROM outbox o JOIN proposals p ON p.id = o.proposal_id
+                WHERE o.message_id = ? AND o.kind = 'menu' AND o.state = 'sent'
+                AND p.state = 'offered'
+            """,
+                (reference_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            payload = json.loads(row["payload"])
+            event = MealEvent.model_validate(payload["event"])
+            if today is not None and event.meal_date < today:
+                return None
+            claimed = db.execute(
+                "INSERT OR IGNORE INTO correction_receipts VALUES (?, ?)",
+                (reply_id, row["id"]),
+            )
+            if not claimed.rowcount:
+                return None
+            original = MealProposal.model_validate(
+                {field: payload[field] for field in MealProposal.model_fields}
+            )
+            self._log(
+                db,
+                event.key,
+                "text_reply_received",
+                {"proposal_id": row["id"], "reply_id": reply_id, "reply": text},
+            )
+            return row["id"], event, original
+
     @staticmethod
     def _queue(db: sqlite3.Connection, proposal_id: int, kind: str) -> None:
         db.execute(
@@ -143,6 +198,7 @@ class Store:
         *,
         replacing: int | None = None,
         message_id: int | None = None,
+        corrected: bool = False,
     ) -> bool:
         with self.transaction(write=True) as db:
             if replacing is not None:
@@ -163,6 +219,11 @@ class Store:
                 (event.key, payload["menu"], json.dumps(payload, ensure_ascii=False)),
             ).fetchone()
             proposal_id = result["id"]
+            if preference := payload.get("preference"):
+                db.execute(
+                    "INSERT INTO preference_choices(proposal_id, summary) VALUES (?, ?)",
+                    (proposal_id, preference),
+                )
             self._queue(db, proposal_id, "menu")
             self._log(
                 db,
@@ -173,12 +234,30 @@ class Store:
                     "proposal": payload,
                 },
             )
+            if corrected:
+                self._log(
+                    db,
+                    event.key,
+                    "menu_revised",
+                    {"proposal_id": proposal_id, "reason": payload["reason"]},
+                )
             return True
 
     @staticmethod
     def _open_action(
         db: sqlite3.Connection, proposal_id: int, message_id: int | None, action: Action
     ) -> sqlite3.Row | None:
+        if action in PREFERENCE_ACTIONS:
+            return db.execute(
+                """
+                SELECT p.*, c.summary FROM proposals p
+                JOIN outbox o ON o.proposal_id = p.id
+                JOIN preference_choices c ON c.proposal_id = p.id
+                WHERE p.id = ? AND o.message_id = ? AND o.kind = 'menu' AND o.state = 'sent'
+                AND p.state IN ('offered', 'accepted', 'skipped') AND c.decision IS NULL
+            """,
+                (proposal_id, message_id),
+            ).fetchone()
         shopping = action in SHOP_ACTIONS
         return db.execute(
             """
@@ -265,6 +344,19 @@ class Store:
                         "items": payload["shopping_items"],
                         "reason": "HJ 승인" if approved else "HJ가 담지 않기로 선택",
                     },
+                )
+            elif action in PREFERENCE_ACTIONS:
+                db.execute(
+                    "UPDATE preference_choices SET decision = ? WHERE proposal_id = ?",
+                    (action, proposal_id),
+                )
+                self._log(
+                    db,
+                    key,
+                    "preference_remembered"
+                    if action == "remember"
+                    else "preference_declined",
+                    {"proposal_id": proposal_id, "preference": row["summary"]},
                 )
             else:
                 return False

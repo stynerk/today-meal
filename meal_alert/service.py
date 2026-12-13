@@ -6,8 +6,16 @@ from typing import Any
 
 from langchain_core.language_models import BaseChatModel
 
-from .decision import DecisionError, decide
-from .domain import KST, Household, MealEvent, MealProposal, Need, normalized
+from .decision import DecisionError, decide, preference_candidate
+from .domain import (
+    KST,
+    Household,
+    MealCorrection,
+    MealEvent,
+    MealProposal,
+    Need,
+    normalized,
+)
 from .state import Action, Store
 
 log = logging.getLogger(__name__)
@@ -52,7 +60,7 @@ def build_payload(
             shopping.setdefault(key, {"key": key, **need.model_dump(mode="json")})
     # Discord limits messages to 2000 characters. Keep planned purchases bounded.
     return {
-        **proposal.model_dump(mode="json"),
+        **proposal.model_dump(mode="json", include=set(MealProposal.model_fields)),
         "event": event.model_dump(mode="json"),
         "available": available,
         "missing": verified_missing,
@@ -79,6 +87,8 @@ def format_proposal(payload: dict[str, Any]) -> str:
     ]
     if check:
         lines.append(f"**재고 확인이 필요한 재료** {check}")
+    if preference := payload.get("preference"):
+        lines.append(f"\n**이 취향을 기억할까요?** {preference}")
     return "\n".join(lines)
 
 
@@ -134,12 +144,40 @@ class MealService:
             )
         return True
 
+    def text_reply(self, reference_id: int, reply_id: int, text: str) -> bool:
+        text = text.strip()
+        if not text or len(text) > 2000:
+            return False
+        today = datetime.now(KST).date() if self.mode == "live" else None
+        claimed = self.store.claim_correction(reference_id, reply_id, text, today=today)
+        if claimed is None:
+            return False
+        proposal_id, event, original = claimed
+        if not self._prepare(
+            event,
+            replacing=proposal_id,
+            message_id=reference_id,
+            correction=MealCorrection(text, original),
+        ):
+            self.store.log(
+                event.key,
+                "correction_held",
+                proposal_id=proposal_id,
+                reply_id=reply_id,
+                reason="수정 메뉴를 확정하지 못했어요.",
+            )
+            raise ProposalUnavailable(
+                "수정 메뉴를 준비하지 못했어요. 새 답장으로 다시 보내 주세요."
+            )
+        return True
+
     def _prepare(
         self,
         event: MealEvent,
         *,
         replacing: int | None = None,
         message_id: int | None = None,
+        correction: MealCorrection | None = None,
     ) -> bool:
         try:
             household = self.household()
@@ -157,6 +195,7 @@ class MealService:
                 )
                 return False
             history, excluded, suppressed = self.store.previous(event.key)
+            remembered = self.store.preferences()
             excluded = excluded + [
                 item["menu"]
                 for item in history
@@ -179,8 +218,17 @@ class MealService:
                 excluded,
                 record_read,
                 record_tool,
+                remembered=remembered,
+                correction=correction,
             )
             payload = build_payload(proposal, event, household, suppressed)
+            if correction is not None:
+                candidate = preference_candidate(proposal, correction)
+                known = {
+                    normalized(item) for item in (*household.preferences, *remembered)
+                }
+                if candidate and normalized(candidate) not in known:
+                    payload["preference"] = candidate
         except Exception as exc:  # noqa: BLE001 — abort unexpected model/tool failures without exposing provider output.
             reason = (
                 str(exc)
@@ -193,5 +241,9 @@ class MealService:
             log.warning("메뉴 준비 보류 (%s)", type(exc).__name__)
             return False
         return self.store.publish(
-            event, payload, replacing=replacing, message_id=message_id
+            event,
+            payload,
+            replacing=replacing,
+            message_id=message_id,
+            corrected=correction is not None,
         )

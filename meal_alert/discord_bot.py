@@ -22,13 +22,19 @@ SHOPPING_BUTTONS: tuple[tuple[Action, str], ...] = (
     ("approve", "장보기 목록에 담기"),
     ("decline", "담지 않기"),
 )
-ACTION_LABELS = dict(MENU_BUTTONS + SHOPPING_BUTTONS)
+PREFERENCE_BUTTONS: tuple[tuple[Action, str], ...] = (
+    ("remember", "기억하기"),
+    ("once", "이번만"),
+)
+ACTION_LABELS = dict(MENU_BUTTONS + SHOPPING_BUTTONS + PREFERENCE_BUTTONS)
 ACK: dict[Action, str] = {
     "accept": "이 메뉴로 할게요.",
     "alternate": "다른 메뉴를 준비했어요.",
     "skip": "오늘 제안을 건너뛰었어요.",
     "approve": "장보기 목록에 담았어요.",
     "decline": "장보기 목록에 담지 않았어요.",
+    "remember": "다음 메뉴를 고를 때 반영할게요.",
+    "once": "이번 메뉴에만 반영했어요.",
 }
 
 
@@ -44,7 +50,7 @@ def can_answer(
 
 class MealButton(
     discord.ui.DynamicItem[discord.ui.Button],
-    template=r"meal-alert:(?P<proposal>\d+):(?P<action>accept|alternate|skip|approve|decline)",
+    template=r"meal-alert:(?P<proposal>\d+):(?P<action>accept|alternate|skip|approve|decline|remember|once)",
 ):
     def __init__(self, proposal_id: int, action: Action):
         super().__init__(
@@ -108,9 +114,19 @@ class MealButton(
         )
 
 
-def buttons_for(proposal_id: int, kind: str) -> discord.ui.View:
+def button_choices(
+    kind: str, has_preference: bool = False
+) -> tuple[tuple[Action, str], ...]:
+    if kind == "shopping":
+        return SHOPPING_BUTTONS
+    return MENU_BUTTONS + PREFERENCE_BUTTONS if has_preference else MENU_BUTTONS
+
+
+def buttons_for(
+    proposal_id: int, kind: str, has_preference: bool = False
+) -> discord.ui.View:
     view = discord.ui.View(timeout=None)
-    for action, _ in MENU_BUTTONS if kind == "menu" else SHOPPING_BUTTONS:
+    for action, _ in button_choices(kind, has_preference):
         view.add_item(MealButton(proposal_id, action))
     return view
 
@@ -118,7 +134,9 @@ def buttons_for(proposal_id: int, kind: str) -> discord.ui.View:
 class MealBot(discord.Client):
     def __init__(self, meals: MealService, channel_id: int, owner_id: int):
         super().__init__(
-            intents=discord.Intents(guilds=True),
+            intents=discord.Intents(
+                guilds=True, guild_messages=True, message_content=True
+            ),
             allowed_mentions=discord.AllowedMentions.none(),
         )
         self.meals = meals
@@ -155,10 +173,42 @@ class MealBot(discord.Client):
         channel = self.private_channel()
         sent = await channel.send(
             content,
-            view=buttons_for(message["proposal_id"], message["kind"]),
+            view=buttons_for(
+                message["proposal_id"],
+                message["kind"],
+                bool(message["payload"].get("preference")),
+            ),
             nonce=message["nonce"],
         )
         return sent.id
+
+    async def on_message(self, message: discord.Message) -> None:
+        reference = message.reference
+        if (
+            message.author.bot
+            or message.type != discord.MessageType.reply
+            or not can_answer(
+                message.author.id, message.channel.id, self.owner_id, self.channel_id
+            )
+            or reference is None
+            or reference.channel_id != self.channel_id
+            or reference.message_id is None
+            or not message.content.strip()
+        ):
+            return
+        try:
+            channel = self.private_channel()
+            changed = await asyncio.to_thread(
+                self.meals.text_reply, reference.message_id, message.id, message.content
+            )
+            if changed:
+                await dispatch_pending(self.meals.store, self.send_meal)
+        except ProposalUnavailable as exc:
+            await channel.send(str(exc))
+        except ChannelUnavailable:
+            return
+        except Exception as exc:  # noqa: BLE001 — do not log provider responses or private replies.
+            log.warning("Discord 글 답장 처리 오류 (%s)", type(exc).__name__)
 
     @tasks.loop(seconds=10)
     async def meal_timer(self) -> None:

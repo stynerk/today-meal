@@ -1,0 +1,8 @@
+{
+  "pantry": {
+    "confirmed": ["밥", "양파", "브로콜리", "두부"],
+    "uncertain": [],
+    "freezer": []
+  },
+  "preferences": ["가상 예제로 담백한 메뉴를 선호해요."]
+}
