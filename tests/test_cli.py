@@ -40,7 +40,7 @@ class CommandLineTests(unittest.TestCase):
         (self.data / "household.json").write_bytes(SAMPLE.read_bytes())
 
     def test_eligible_replay_and_replay_state_are_separate_from_live(self) -> None:
-        status, text = self.invoke("replay", "--at", "2026-12-13T17:00:00+09:00")
+        status, text = self.invoke("replay", "--at", "2026-12-14T17:30:00+09:00")
         self.assertEqual(status, 0, text)
         self.assertIn("이대로 할게요 / 다른 메뉴 / 오늘은 안 해요", text)
         self.assertIn("장보기 목록 항목: 1", text)
@@ -59,28 +59,63 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(status, 1, live)
         self.assertFalse((self.data / "meal-alert.sqlite3").exists())
 
-        status, duplicate = self.invoke("replay", "--at", "2026-12-13T17:00:00+09:00")
+        status, duplicate = self.invoke("replay", "--at", "2026-12-14T17:30:00+09:00")
         self.assertEqual(status, 1, duplicate)
         self.assertNotIn("장보기 목록에 담을까요?", duplicate)
 
     def test_after_hours_replay_is_held_without_a_database(self) -> None:
-        status, text = self.invoke("replay", "--at", "2026-12-13T10:00:00+09:00")
-        self.assertEqual(status, 1, text)
-        self.assertIn("17:00 또는 22:00", text)
-        self.assertFalse((self.data / "replay.sqlite3").exists())
+        for when in (
+            "2026-12-14T10:00:00+09:00",
+            "2026-12-14T17:00:00+09:00",
+            "2026-12-14T22:00:00+09:00",
+            "2026-12-19T07:30:00+09:00",
+            "2026-12-20T17:30:00+09:00",
+        ):
+            with self.subTest(when=when):
+                status, text = self.invoke("replay", "--at", when)
+                self.assertEqual(status, 1, text)
+                self.assertIn("평일 07:30 또는 17:30", text)
+                self.assertFalse((self.data / "replay.sqlite3").exists())
 
     def test_breakfast_no_shopping_and_timezone_required(self) -> None:
-        status, text = self.invoke("replay", "--at", "2026-12-13T17:00:00")
+        status, text = self.invoke("replay", "--at", "2026-12-14T17:30:00")
         self.assertEqual(status, 1, text)
         self.assertFalse((self.data / "replay.sqlite3").exists())
 
         status, text = self.invoke(
-            "replay", "--at", "2026-12-13T22:00:00+09:00", "--scenario", "no-shopping",
+            "replay",
+            "--at",
+            "2026-12-15T07:30:00+09:00",
+            "--scenario",
+            "no-shopping",
         )
         self.assertEqual(status, 0, text)
-        self.assertIn("12월 14일 아침", text)
+        self.assertIn("12월 15일 아침", text)
+        self.assertIn("약 10분", text)
         self.assertIn("오늘은 안 사도 돼요", text)
         self.assertNotIn("장보기 목록에 담을까요?", text)
+
+    def test_friday_replay_retains_preference_for_monday_breakfast(self) -> None:
+        status, text = self.invoke(
+            "replay",
+            "--at",
+            "2026-12-18T17:30:00+09:00",
+            "--scenario",
+            "correction-remember",
+        )
+        self.assertEqual(status, 0, text)
+        self.assertIn("12월 21일 아침 · 두부 양파 덮밥과 데친 브로콜리", text)
+        status, history = self.invoke("history", "--replay")
+        self.assertEqual(status, 0, history)
+        events = [
+            row["details"]["input"]
+            for line in history.splitlines()
+            if (row := json.loads(line))["action"] == "event_received"
+        ]
+        self.assertEqual(
+            [event["scheduled_at"] for event in events],
+            ["2026-12-18T17:30:00+09:00", "2026-12-21T07:30:00+09:00"],
+        )
 
     def test_local_check_requires_valid_input_and_complete_settings(self) -> None:
         status, text = self.invoke("check")

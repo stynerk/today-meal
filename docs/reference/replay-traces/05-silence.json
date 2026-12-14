@@ -1,12 +1,12 @@
 {
   "case": "05-silence",
-  "summary": "17시 저녁 이벤트를 받았지만 가상 일정에 버섯죽이 이미 정해져 있어, 메뉴를 추천하거나 알림을 보내지 않았습니다.",
+  "summary": "17시 30분 저녁 이벤트를 받았지만 가상 일정에 버섯죽이 이미 정해져 있어, 메뉴를 추천하거나 알림을 보내지 않았습니다.",
   "source": "synthetic-replay",
   "discord": "simulated",
   "model": "not-called",
   "planned_meals": [
     {
-      "date": "2026-12-13",
+      "date": "2026-12-14",
       "meal": "dinner",
       "reason": "가상 일정에 버섯죽으로 저녁 식사가 이미 정해져 있었어요."
     }
@@ -14,20 +14,20 @@
   "trace": [
     {
       "sequence": 1,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "event_received",
       "details": {
         "input": {
-          "scheduled_at": "2026-12-13T17:00:00+09:00",
+          "scheduled_at": "2026-12-14T17:30:00+09:00",
           "meal": "dinner",
-          "meal_date": "2026-12-13"
+          "meal_date": "2026-12-14"
         },
         "mode": "replay"
       }
     },
     {
       "sequence": 2,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "held",
       "details": {
         "reason": "가상 일정에 버섯죽으로 저녁 식사가 이미 정해져 있었어요.",

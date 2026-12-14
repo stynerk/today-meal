@@ -8,20 +8,20 @@
   "trace": [
     {
       "sequence": 1,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "event_received",
       "details": {
         "input": {
-          "scheduled_at": "2026-12-13T17:00:00+09:00",
+          "scheduled_at": "2026-12-14T17:30:00+09:00",
           "meal": "dinner",
-          "meal_date": "2026-12-13"
+          "meal_date": "2026-12-14"
         },
         "mode": "replay"
       }
     },
     {
       "sequence": 2,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "tool_called",
       "details": {
         "tool": "read_household",
@@ -46,7 +46,7 @@
     },
     {
       "sequence": 3,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "tool_called",
       "details": {
         "tool": "MealProposal",
@@ -55,7 +55,7 @@
     },
     {
       "sequence": 4,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "proposal_prepared",
       "details": {
         "proposal_id": 1,
@@ -64,7 +64,7 @@
           "reason": "가상 재고의 양파와 브로콜리를 활용해요.",
           "minutes": 15,
           "steps": [
-            "양파와 두부를 익혀 밥에 얹어요.",
+            "잘게 썬 양파와 두부를 익혀 데운 밥에 얹어요.",
             "브로콜리를 밥에 섞어요."
           ],
           "ingredients": [
@@ -74,9 +74,9 @@
             "브로콜리"
           ],
           "event": {
-            "scheduled_at": "2026-12-13T17:00:00+09:00",
+            "scheduled_at": "2026-12-14T17:30:00+09:00",
             "meal": "dinner",
-            "meal_date": "2026-12-13"
+            "meal_date": "2026-12-14"
           },
           "available": [
             "밥",
@@ -92,7 +92,7 @@
     },
     {
       "sequence": 5,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "delivery_started",
       "details": {
         "kind": "menu",
@@ -101,7 +101,7 @@
     },
     {
       "sequence": 6,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "delivered",
       "details": {
         "kind": "menu",
@@ -111,7 +111,7 @@
     },
     {
       "sequence": 7,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "text_reply_received",
       "details": {
         "proposal_id": 1,
@@ -121,7 +121,7 @@
     },
     {
       "sequence": 8,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "tool_called",
       "details": {
         "tool": "read_household",
@@ -150,7 +150,7 @@
               "reason": "가상 재고의 양파와 브로콜리를 활용해요.",
               "minutes": 15,
               "steps": [
-                "양파와 두부를 익혀 밥에 얹어요.",
+                "잘게 썬 양파와 두부를 익혀 데운 밥에 얹어요.",
                 "브로콜리를 밥에 섞어요."
               ],
               "ingredients": [
@@ -166,7 +166,7 @@
     },
     {
       "sequence": 9,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "tool_called",
       "details": {
         "tool": "MealRevision",
@@ -175,7 +175,7 @@
     },
     {
       "sequence": 10,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "menu_replaced",
       "details": {
         "proposal_id": 1,
@@ -184,7 +184,7 @@
     },
     {
       "sequence": 11,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "proposal_prepared",
       "details": {
         "proposal_id": 2,
@@ -205,9 +205,9 @@
             "단호박"
           ],
           "event": {
-            "scheduled_at": "2026-12-13T17:00:00+09:00",
+            "scheduled_at": "2026-12-14T17:30:00+09:00",
             "meal": "dinner",
-            "meal_date": "2026-12-13"
+            "meal_date": "2026-12-14"
           },
           "available": [
             "밥",
@@ -223,7 +223,7 @@
             {
               "key": "단호박",
               "name": "단호박",
-              "needed_on": "2026-12-13"
+              "needed_on": "2026-12-14"
             }
           ],
           "preference": "브로콜리는 별도 접시에 냅니다."
@@ -232,7 +232,7 @@
     },
     {
       "sequence": 12,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "menu_revised",
       "details": {
         "proposal_id": 2,
@@ -241,7 +241,7 @@
     },
     {
       "sequence": 13,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "delivery_started",
       "details": {
         "kind": "menu",
@@ -250,7 +250,7 @@
     },
     {
       "sequence": 14,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "delivered",
       "details": {
         "kind": "menu",
@@ -260,7 +260,7 @@
     },
     {
       "sequence": 15,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "preference_remembered",
       "details": {
         "proposal_id": 2,
@@ -270,20 +270,20 @@
     },
     {
       "sequence": 16,
-      "event_key": "2026-12-14:breakfast",
+      "event_key": "2026-12-15:breakfast",
       "action": "event_received",
       "details": {
         "input": {
-          "scheduled_at": "2026-12-13T22:00:00+09:00",
+          "scheduled_at": "2026-12-15T07:30:00+09:00",
           "meal": "breakfast",
-          "meal_date": "2026-12-14"
+          "meal_date": "2026-12-15"
         },
         "mode": "replay"
       }
     },
     {
       "sequence": 17,
-      "event_key": "2026-12-14:breakfast",
+      "event_key": "2026-12-15:breakfast",
       "action": "tool_called",
       "details": {
         "tool": "read_household",
@@ -316,7 +316,7 @@
     },
     {
       "sequence": 18,
-      "event_key": "2026-12-14:breakfast",
+      "event_key": "2026-12-15:breakfast",
       "action": "tool_called",
       "details": {
         "tool": "MealProposal",
@@ -325,16 +325,16 @@
     },
     {
       "sequence": 19,
-      "event_key": "2026-12-14:breakfast",
+      "event_key": "2026-12-15:breakfast",
       "action": "proposal_prepared",
       "details": {
         "proposal_id": 3,
         "proposal": {
           "menu": "두부 양파 덮밥과 데친 브로콜리",
           "reason": "가상 재고의 양파와 브로콜리를 활용해요.",
-          "minutes": 15,
+          "minutes": 10,
           "steps": [
-            "양파와 두부를 익혀 밥에 얹어요.",
+            "잘게 썬 양파와 두부를 익혀 데운 밥에 얹어요.",
             "브로콜리를 데쳐 별도 접시에 내요."
           ],
           "ingredients": [
@@ -344,9 +344,9 @@
             "브로콜리"
           ],
           "event": {
-            "scheduled_at": "2026-12-13T22:00:00+09:00",
+            "scheduled_at": "2026-12-15T07:30:00+09:00",
             "meal": "breakfast",
-            "meal_date": "2026-12-14"
+            "meal_date": "2026-12-15"
           },
           "available": [
             "밥",
@@ -362,7 +362,7 @@
     },
     {
       "sequence": 20,
-      "event_key": "2026-12-14:breakfast",
+      "event_key": "2026-12-15:breakfast",
       "action": "delivery_started",
       "details": {
         "kind": "menu",
@@ -371,7 +371,7 @@
     },
     {
       "sequence": 21,
-      "event_key": "2026-12-14:breakfast",
+      "event_key": "2026-12-15:breakfast",
       "action": "delivered",
       "details": {
         "kind": "menu",

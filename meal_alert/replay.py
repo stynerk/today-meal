@@ -1,6 +1,5 @@
 import asyncio
 from collections.abc import Callable
-from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -37,7 +36,10 @@ async def run_replay(
 
     def model_factory(current: MealEvent, alternate: bool):
         if correcting:
-            return CorrectionReplayModel(follow_up=current.key != event.key)
+            return CorrectionReplayModel(
+                follow_up=current.key != event.key,
+                breakfast=current.meal == "breakfast",
+            )
         return replay_model(current, alternate, scenario != "no-shopping")
 
     service = MealService(
@@ -82,13 +84,8 @@ async def run_replay(
             if not service.action(action, proposal_id, message_id):
                 return 1
             emit("취향 선택: 기억하기" if action == "remember" else "취향 선택: 이번만")
-        when_next = event.scheduled_at.replace(hour=22)
-        if event.meal == "breakfast":
-            when_next = (event.scheduled_at + timedelta(days=1)).replace(hour=17)
-        next_event = MealEvent.matching(when_next)
-        if next_event is None or not await asyncio.to_thread(
-            service.scheduled, next_event
-        ):
+        next_event = event.following()
+        if not await asyncio.to_thread(service.scheduled, next_event):
             return 1
         trace_keys.add(next_event.key)
     elif scenario == "skip":

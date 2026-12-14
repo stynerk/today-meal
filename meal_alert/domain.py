@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
@@ -7,6 +7,12 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 KST = ZoneInfo("Asia/Seoul")
 MealKind = Literal["dinner", "breakfast", "lunch"]
+BREAKFAST_AT = time(7, 30)
+DINNER_AT = time(17, 30)
+MEAL_TIMES: dict[time, MealKind] = {
+    BREAKFAST_AT: "breakfast",
+    DINNER_AT: "dinner",
+}
 ShortText = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)
 ]
@@ -65,15 +71,21 @@ class MealEvent(StrictModel):
     def matching(cls, when: datetime) -> "MealEvent | None":
         if when.utcoffset() is None:
             raise ValueError("시간대가 포함된 시각을 입력하세요.")
-        local = when.astimezone(KST)
-        if local.minute != 0 or local.hour not in (17, 22):
+        local = when.astimezone(KST).replace(second=0, microsecond=0)
+        meal = MEAL_TIMES.get(local.time())
+        if local.weekday() >= 5 or meal is None:
             return None
-        dinner = local.hour == 17
-        return cls(
-            scheduled_at=local.replace(second=0, microsecond=0),
-            meal="dinner" if dinner else "breakfast",
-            meal_date=local.date() + timedelta(days=0 if dinner else 1),
-        )
+        return cls(scheduled_at=local, meal=meal, meal_date=local.date())
+
+    def following(self) -> "MealEvent":
+        day = self.meal_date
+        after = self.scheduled_at
+        while True:
+            for at in MEAL_TIMES:
+                when = datetime.combine(day, at, KST)
+                if when > after and (event := self.matching(when)) is not None:
+                    return event
+            day += timedelta(days=1)
 
 
 class MealProposal(StrictModel):

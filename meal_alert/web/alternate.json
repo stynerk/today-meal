@@ -6,20 +6,20 @@
   "trace": [
     {
       "sequence": 1,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "event_received",
       "details": {
         "input": {
-          "scheduled_at": "2026-12-13T17:00:00+09:00",
+          "scheduled_at": "2026-12-14T17:30:00+09:00",
           "meal": "dinner",
-          "meal_date": "2026-12-13"
+          "meal_date": "2026-12-14"
         },
         "mode": "replay"
       }
     },
     {
       "sequence": 2,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "tool_called",
       "details": {
         "tool": "read_household",
@@ -46,7 +46,7 @@
     },
     {
       "sequence": 3,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "tool_called",
       "details": {
         "tool": "MealProposal",
@@ -55,7 +55,7 @@
     },
     {
       "sequence": 4,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "proposal_prepared",
       "details": {
         "proposal_id": 1,
@@ -74,9 +74,9 @@
             "우유"
           ],
           "event": {
-            "scheduled_at": "2026-12-13T17:00:00+09:00",
+            "scheduled_at": "2026-12-14T17:30:00+09:00",
             "meal": "dinner",
-            "meal_date": "2026-12-13"
+            "meal_date": "2026-12-14"
           },
           "available": [
             "감자",
@@ -90,7 +90,7 @@
             {
               "key": "우유",
               "name": "우유",
-              "needed_on": "2026-12-13"
+              "needed_on": "2026-12-14"
             }
           ]
         }
@@ -98,7 +98,7 @@
     },
     {
       "sequence": 5,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "delivery_started",
       "details": {
         "kind": "menu",
@@ -107,7 +107,7 @@
     },
     {
       "sequence": 6,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "delivered",
       "details": {
         "kind": "menu",
@@ -117,7 +117,7 @@
     },
     {
       "sequence": 7,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "alternate_requested",
       "details": {
         "proposal_id": 1
@@ -125,7 +125,7 @@
     },
     {
       "sequence": 8,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "tool_called",
       "details": {
         "tool": "read_household",
@@ -154,7 +154,7 @@
     },
     {
       "sequence": 9,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "tool_called",
       "details": {
         "tool": "MealProposal",
@@ -163,7 +163,7 @@
     },
     {
       "sequence": 10,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "menu_replaced",
       "details": {
         "proposal_id": 1,
@@ -172,7 +172,7 @@
     },
     {
       "sequence": 11,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "proposal_prepared",
       "details": {
         "proposal_id": 2,
@@ -189,9 +189,9 @@
             "배"
           ],
           "event": {
-            "scheduled_at": "2026-12-13T17:00:00+09:00",
+            "scheduled_at": "2026-12-14T17:30:00+09:00",
             "meal": "dinner",
-            "meal_date": "2026-12-13"
+            "meal_date": "2026-12-14"
           },
           "available": [
             "귀리",
@@ -205,7 +205,7 @@
     },
     {
       "sequence": 12,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "delivery_started",
       "details": {
         "kind": "menu",
@@ -214,7 +214,7 @@
     },
     {
       "sequence": 13,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "delivered",
       "details": {
         "kind": "menu",

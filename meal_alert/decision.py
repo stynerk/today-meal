@@ -53,6 +53,9 @@ class DecisionError(Exception):
     """A meal proposal failed its evidence or output checks."""
 
 
+BREAKFAST_MAX_MINUTES = 10
+
+
 class ReplayModel(FakeMessagesListChatModel):
     def bind_tools(
         self, tools: Sequence[Any], *, tool_choice: str | None = None, **kwargs: Any
@@ -65,10 +68,11 @@ def replay_model(event: MealEvent, alternate: bool, shopping: bool) -> BaseChatM
         proposal = MealProposal(
             menu="감자 양파 해시",
             reason="가상 재고의 감자와 양파로 따뜻한 아침을 준비할 수 있어요.",
-            minutes=18,
+            minutes=10,
             steps=[
-                "감자와 양파를 작게 잘라요.",
-                "팬에 물을 조금씩 더해 감자가 부드러워질 때까지 익혀요.",
+                "감자 한 개와 양파 반 개를 1cm 이하로 썰어요.",
+                "감자에 물을 조금 넣고 덮어 전자레인지에 4분 익혀요.",
+                "양파를 섞고 2분 더 익혀 감자가 익었는지 확인해요.",
             ],
             ingredients=["감자", "양파"],
         )
@@ -194,14 +198,17 @@ def decide(
         if correction is None
         else SYSTEM_PROMPT + REVISION_PROMPT,
     )
-    meal = "오늘 저녁" if event.meal == "dinner" else "다음 날 아침"
+    meal = {"breakfast": "아침", "lunch": "점심", "dinner": "저녁"}[event.meal]
+    request_text = f"{event.meal_date} 오늘 {meal} 메뉴 하나를 준비해 줘."
+    if event.meal == "breakfast":
+        request_text += f" 재료 손질부터 완성까지 {BREAKFAST_MAX_MINUTES}분 이내인 메뉴만 제안해 줘."
     with tracing_context(enabled=False):
         state = agent.invoke(
             {
                 "messages": [
                     {
                         "role": "user",
-                        "content": f"{event.meal_date} {meal} 메뉴 하나를 준비해 줘.",
+                        "content": request_text,
                     }
                 ]
             },
@@ -210,6 +217,10 @@ def decide(
     proposal: Any = state.get("structured_response")
     if not has_read or not isinstance(proposal, MealProposal):
         raise DecisionError("읽기 도구를 완료한 구조화 응답을 얻지 못했어요.")
+    if event.meal == "breakfast" and proposal.minutes > BREAKFAST_MAX_MINUTES:
+        raise DecisionError(
+            f"아침 메뉴가 조리 시간 {BREAKFAST_MAX_MINUTES}분을 넘었어요."
+        )
     if correction is not None and not isinstance(proposal, MealRevision):
         raise DecisionError("수정할 메뉴를 확인하지 못했어요.")
     if isinstance(proposal, MealRevision) and correction is not None:

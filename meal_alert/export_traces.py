@@ -12,7 +12,7 @@ from .replay_household import TEXT_SILENCE, run_household_replay
 from .state import Store
 
 DEFAULT_OUTPUT = Path(__file__).resolve().parent.parent / "docs/reference/replay-traces"
-SCHEDULED_AT = datetime.fromisoformat("2026-12-13T17:00:00+09:00")
+SCHEDULED_AT = datetime.fromisoformat("2026-12-14T17:30:00+09:00")
 PLANNED_MEAL = {
     "date": SCHEDULED_AT.date().isoformat(),
     "meal": "dinner",
@@ -44,14 +44,14 @@ CASES = (
     Case(
         "01-action",
         "no-shopping",
-        "17시 저녁 이벤트를 받아 가상 재고로 감자 수프를 제안했고, 사용자가 ‘이대로 할게요’를 선택해 메뉴를 확정했습니다.",
+        "17시 30분 저녁 이벤트를 받아 가상 재고로 감자 수프를 제안했고, 사용자가 ‘이대로 할게요’를 선택해 메뉴를 확정했습니다.",
         ("menu_accepted",),
         ("menu",),
     ),
     Case(
         "02-shopping-approved",
         "approve",
-        "17시 저녁 제안의 장보기 질문에 가상 사용자가 승인해, 필요한 우유를 장보기 목록에 추가했습니다.",
+        "17시 30분 저녁 제안의 장보기 질문에 가상 사용자가 승인해, 필요한 우유를 장보기 목록에 추가했습니다.",
         ("menu_accepted", "shopping_approved"),
         ("menu", "shopping"),
         1,
@@ -59,21 +59,21 @@ CASES = (
     Case(
         "03-shopping-declined",
         "decline",
-        "17시 저녁 제안의 장보기 질문에 가상 사용자가 거절해, 필요한 우유를 장보기 목록에 추가하지 않았습니다.",
+        "17시 30분 저녁 제안의 장보기 질문에 가상 사용자가 거절해, 필요한 우유를 장보기 목록에 추가하지 않았습니다.",
         ("menu_accepted", "shopping_declined"),
         ("menu", "shopping"),
     ),
     Case(
         "04-deferred",
         "skip",
-        "17시 저녁 제안에 가상 사용자가 ‘오늘은 안 해요’라고 답해, 이번 끼니를 보류하고 후속 알림을 보내지 않았습니다.",
+        "17시 30분 저녁 제안에 가상 사용자가 ‘오늘은 안 해요’라고 답해, 이번 끼니를 보류하고 후속 알림을 보내지 않았습니다.",
         ("held",),
         ("menu",),
     ),
     Case(
         "05-silence",
         "planned-silence",
-        "17시 저녁 이벤트를 받았지만 가상 일정에 버섯죽이 이미 정해져 있어, 메뉴를 추천하거나 알림을 보내지 않았습니다.",
+        "17시 30분 저녁 이벤트를 받았지만 가상 일정에 버섯죽이 이미 정해져 있어, 메뉴를 추천하거나 알림을 보내지 않았습니다.",
         ("held",),
         (),
     ),
@@ -87,7 +87,7 @@ CASES = (
     Case(
         "07-text-planned-silence",
         TEXT_SILENCE,
-        "가상 사용자가 글로 알려 준 저녁 일정을 ‘맞아요’로 확인한 뒤, 17시 이벤트에서 도구 호출과 제안 발송을 생략했습니다.",
+        "가상 사용자가 글로 알려 준 저녁 일정을 ‘맞아요’로 확인한 뒤, 17시 30분 이벤트에서 도구 호출과 제안 발송을 생략했습니다.",
         ("household_change_proposed", "household_change_confirmed", "held"),
         ("household",),
     ),
@@ -295,7 +295,7 @@ def render_markdown(case: Case, report: dict[str, Any]) -> str:
         )
     if case.scenario == TEXT_SILENCE:
         lines.append(
-            "- 17시 이벤트에서 `read_household` 0회, 모델 호출 0회, 메뉴 발송 0건입니다."
+            "- 17시 30분 이벤트에서 `read_household` 0회, 모델 호출 0회, 메뉴 발송 0건입니다."
         )
     shopping = report["shopping_list"]
     items = ", ".join(item["name"] for item in shopping) or "없음"

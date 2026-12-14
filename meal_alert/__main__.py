@@ -104,7 +104,9 @@ async def replay(
 ) -> int:
     event = MealEvent.matching(when)
     if event is None:
-        raise ConfigurationError("재생 시각은 한국 시간 17:00 또는 22:00이어야 합니다.")
+        raise ConfigurationError(
+            "재생 시각은 한국 시간 평일 07:30 또는 17:30이어야 합니다."
+        )
     path = external_path(data_dir / "replay.sqlite3")
     store = Store(path)
     if scenario == HOUSEHOLD_SCENARIO:

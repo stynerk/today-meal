@@ -160,6 +160,35 @@ class HouseholdUpdateTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIsNone(Store(self.path).household_updates().hold_reason(LUNCH))
 
+    async def test_saved_weekday_schedule_and_planned_meal_hold_new_slots(self):
+        requests = (
+            (1, "매주 월요일 저녁에 외식해요"),
+            (2, "내일 아침은 토스트로 정했어요"),
+        )
+        for message_id, text in requests:
+            self.assertTrue(
+                self.store.answer_household_change(
+                    *(await self.request(message_id, text)), True
+                )
+            )
+        self.service.store = Store(self.path)
+        for when, reason in (
+            ("2026-12-14T07:30:00+09:00", "confirmed_planned_meal"),
+            ("2026-12-14T17:30:00+09:00", "confirmed_recurring_meal"),
+            ("2026-12-21T17:30:00+09:00", "confirmed_recurring_meal"),
+        ):
+            with self.subTest(when=when):
+                event = MealEvent.matching(datetime.fromisoformat(when))
+                assert event is not None
+                with patch.object(self.service, "household") as read:
+                    self.assertFalse(self.service.scheduled(event))
+                    read.assert_not_called()
+                self.assertEqual(
+                    self.service.store.audit()[-1]["details"]["source"], reason
+                )
+        self.model.assert_not_called()
+        self.assertIsNone(self.service.store.take_delivery())
+
     async def test_inventory_remove_requires_approval_and_duplicate_is_audited(self):
         pantry = Pantry(
             confirmed=["감자"], freezer=["유부초밥 키트"], uncertain=["미역국"]
@@ -424,7 +453,7 @@ class HouseholdUpdateTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("일정이나 재고로 기억할까요?", question)
 
     async def test_fictional_replay_excludes_outside_soup_and_uses_confirmed_kit(self):
-        when = datetime.fromisoformat("2026-12-14T17:00:00+09:00")
+        when = datetime.fromisoformat("2026-12-14T17:30:00+09:00")
         event = MealEvent.matching(when)
         assert event is not None
         output = []

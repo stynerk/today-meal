@@ -7,7 +7,7 @@ from typing import Any, cast
 import discord
 from discord.ext import tasks
 
-from .delivery import dispatch_pending
+from .delivery import DeliverySkipped, dispatch_pending
 from .domain import KST, MealEvent
 from .service import MealService, ProposalUnavailable
 from .state import Action
@@ -232,6 +232,17 @@ class MealBot(discord.Client):
         return channel
 
     async def send_meal(self, message: dict[str, Any], content: str) -> int:
+        if self.meals.mode == "live" and message["kind"] in ("menu", "shopping"):
+            event = MealEvent.model_validate(message["payload"]["event"])
+            now = datetime.now(KST)
+            if (
+                event != MealEvent.matching(event.scheduled_at)
+                or event.meal_date != now.date()
+                or now < event.scheduled_at
+            ):
+                raise DeliverySkipped(
+                    "오늘의 알림 시각에 해당하지 않아 발송하지 않았어요."
+                )
         channel = self.private_channel()
         if message["kind"] == "clarification":
             sent = await channel.send(content, nonce=message["nonce"])

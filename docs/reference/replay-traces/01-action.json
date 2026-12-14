@@ -1,6 +1,6 @@
 {
   "case": "01-action",
-  "summary": "17시 저녁 이벤트를 받아 가상 재고로 감자 수프를 제안했고, 사용자가 ‘이대로 할게요’를 선택해 메뉴를 확정했습니다.",
+  "summary": "17시 30분 저녁 이벤트를 받아 가상 재고로 감자 수프를 제안했고, 사용자가 ‘이대로 할게요’를 선택해 메뉴를 확정했습니다.",
   "source": "synthetic-replay",
   "discord": "simulated",
   "model": "synthetic-response",
@@ -8,20 +8,20 @@
   "trace": [
     {
       "sequence": 1,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "event_received",
       "details": {
         "input": {
-          "scheduled_at": "2026-12-13T17:00:00+09:00",
+          "scheduled_at": "2026-12-14T17:30:00+09:00",
           "meal": "dinner",
-          "meal_date": "2026-12-13"
+          "meal_date": "2026-12-14"
         },
         "mode": "replay"
       }
     },
     {
       "sequence": 2,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "tool_called",
       "details": {
         "tool": "read_household",
@@ -48,7 +48,7 @@
     },
     {
       "sequence": 3,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "tool_called",
       "details": {
         "tool": "MealProposal",
@@ -57,7 +57,7 @@
     },
     {
       "sequence": 4,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "proposal_prepared",
       "details": {
         "proposal_id": 1,
@@ -75,9 +75,9 @@
             "양파"
           ],
           "event": {
-            "scheduled_at": "2026-12-13T17:00:00+09:00",
+            "scheduled_at": "2026-12-14T17:30:00+09:00",
             "meal": "dinner",
-            "meal_date": "2026-12-13"
+            "meal_date": "2026-12-14"
           },
           "available": [
             "감자",
@@ -91,7 +91,7 @@
     },
     {
       "sequence": 5,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "delivery_started",
       "details": {
         "kind": "menu",
@@ -100,7 +100,7 @@
     },
     {
       "sequence": 6,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "delivered",
       "details": {
         "kind": "menu",
@@ -110,7 +110,7 @@
     },
     {
       "sequence": 7,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "menu_accepted",
       "details": {
         "proposal_id": 1,
