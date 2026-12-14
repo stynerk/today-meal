@@ -10,6 +10,10 @@ log = logging.getLogger(__name__)
 Send = Callable[[dict[str, Any], str], Awaitable[int]]
 
 
+class DeliverySkipped(Exception):
+    """A queued meal message is no longer eligible to send."""
+
+
 async def dispatch_pending(store: Store, send: Send) -> None:
     store.hold_interrupted_deliveries()
     while (message := store.take_delivery()) is not None:
@@ -21,6 +25,8 @@ async def dispatch_pending(store: Store, send: Send) -> None:
             content = format_shopping(message["payload"])
         try:
             message_id = await asyncio.wait_for(send(message, content), timeout=45)
+        except DeliverySkipped as exc:
+            store.finish_delivery(message, None, str(exc))
         except Exception as exc:  # noqa: BLE001 — a failed transport can still have accepted the message.
             # The API may have accepted the request before a timeout/network failure.
             # Record the hold instead of risking duplicate notifications on retry.

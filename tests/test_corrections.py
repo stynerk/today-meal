@@ -25,7 +25,9 @@ from meal_alert.state import Store
 
 
 def scheduled_event(hour: int) -> MealEvent:
-    event = MealEvent.matching(datetime(2026, 12, 13, hour, tzinfo=KST))
+    event = MealEvent.matching(
+        datetime(2026, 12, 14 if hour == 17 else 15, hour, 30, tzinfo=KST)
+    )
     assert event is not None
     return event
 
@@ -67,7 +69,7 @@ class CorrectionTests(unittest.IsolatedAsyncioTestCase):
             self.store,
             CORRECTION_SAMPLE,
             lambda event, _alternate: CorrectionReplayModel(
-                follow_up=event.meal == "breakfast"
+                follow_up=event.meal == "breakfast", breakfast=event.meal == "breakfast"
             ),
             mode="replay",
         )
@@ -92,7 +94,7 @@ class CorrectionTests(unittest.IsolatedAsyncioTestCase):
         return self.sent[-1]
 
     async def next_meal(self) -> tuple[list[str], str]:
-        event = scheduled_event(22)
+        event = scheduled_event(7)
         self.assertTrue(self.service.scheduled(event))
         await self.flush()
         reads = [

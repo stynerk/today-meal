@@ -1,11 +1,11 @@
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
 from .delivery import dispatch_pending
 from .discord_bot import HOUSEHOLD_BUTTONS
-from .domain import Household, MealEvent, MealProposal
+from .domain import BREAKFAST_AT, DINNER_AT, KST, Household, MealEvent, MealProposal
 from .replay_correction import CorrectionReplayModel
 from .service import MealService
 from .state import Store
@@ -90,7 +90,7 @@ async def run_household_replay(
 
     sunday_offset = (today.weekday() + 1) % 7
     sunday = today - timedelta(days=sunday_offset or 7)
-    when = event.scheduled_at.replace(hour=12) - timedelta(days=sunday_offset or 7)
+    when = datetime.combine(sunday, time(12), KST)
     lunch = MealEvent(scheduled_at=when, meal="lunch", meal_date=sunday)
     inputs = (
         (1, "오늘 점심은 버섯국이라 패스해도 돼", False),
@@ -113,15 +113,21 @@ async def run_household_replay(
         if source_id == 1 and store.household_updates().hold_reason(lunch) is not None:
             return 1
     emit("확인 전 또는 ‘아니에요’ 뒤에는 일정과 재고가 바뀌지 않았습니다.")
-    if service.scheduled(lunch) or calls:
+    recurrence = store.household_updates().hold_reason(lunch)
+    if recurrence is None or recurrence[0] != "confirmed_recurring_meal" or calls:
+        return 1
+    if any(
+        MealEvent.matching(datetime.combine(sunday, at, KST)) is not None
+        for at in (BREAKFAST_AT, time(12), DINNER_AT)
+    ):
         return 1
     await dispatch_pending(store, sender)
     if len(simulated) != len(inputs):
         return 1
     emit(
-        "일요일 점심은 확인된 반복 일정으로 보류했습니다. 읽기·모델 호출·끼니 발송 0건."
+        "일요일 점심 반복 일정은 저장됐습니다. 주말 시각 이벤트·읽기·모델 호출·끼니 발송 0건."
     )
-    morning = MealEvent.matching((when - timedelta(days=1)).replace(hour=22))
+    morning = MealEvent.matching(datetime.combine(today, BREAKFAST_AT, KST))
     if morning is None or service.scheduled(morning):
         return 1
     rejection = [
@@ -132,7 +138,7 @@ async def run_household_replay(
     if not rejection or "외식 음식" not in rejection[-1]["details"]["reason"]:
         return 1
     emit("집에 있다는 근거가 없는 버섯국을 넣은 모델 후보를 보류했습니다.")
-    dinner_at = event.scheduled_at.replace(hour=17)
+    dinner_at = datetime.combine(today, DINNER_AT, KST)
     dinner = MealEvent.matching(dinner_at)
     if dinner is None or not service.scheduled(dinner):
         return 1

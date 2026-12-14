@@ -18,6 +18,7 @@ class CorrectionReplayModel(ReplayModel):
 
     responses: list[BaseMessage] = Field(default_factory=list)
     follow_up: bool = False
+    breakfast: bool = False
 
     def _generate(
         self, messages: list[BaseMessage], stop=None, run_manager=None, **kwargs: Any
@@ -49,13 +50,18 @@ class CorrectionReplayModel(ReplayModel):
     def proposal(self, data: dict[str, Any]) -> MealProposal:
         if correction := data.get("correction"):
             durable = correction["reply"] == DURABLE_REPLY
+            squash = (
+                "단호박은 얇게 썰어 전자레인지로 익혀 더해요."
+                if self.breakfast
+                else "단호박을 쪄서 덮밥에 더해요."
+            )
             return MealRevision(
                 menu=correction["original"]["menu"],
-                minutes=15,
+                minutes=10 if self.breakfast else 15,
                 reason="덮밥은 그대로 두고 브로콜리를 곁들임으로 분리했어요.",
                 steps=[
                     "두부와 양파를 익혀 밥에 얹어요.",
-                    *(["단호박을 쪄서 덮밥에 더해요."] if durable else []),
+                    *([squash] if durable else []),
                     "브로콜리를 데쳐 별도 접시에 내요.",
                 ],
                 ingredients=["밥", "양파", "두부", "브로콜리"]
@@ -73,10 +79,10 @@ class CorrectionReplayModel(ReplayModel):
             menu = "양파 브로콜리 덮밥"
         return MealProposal(
             menu=menu,
-            minutes=15,
+            minutes=10 if self.breakfast else 15,
             reason="가상 재고의 양파와 브로콜리를 활용해요.",
             steps=[
-                "양파와 두부를 익혀 밥에 얹어요.",
+                "잘게 썬 양파와 두부를 익혀 데운 밥에 얹어요.",
                 "브로콜리를 데쳐 별도 접시에 내요."
                 if separate
                 else "브로콜리를 밥에 섞어요.",

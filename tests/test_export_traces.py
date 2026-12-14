@@ -96,7 +96,7 @@ class ExportTraceTests(unittest.TestCase):
                         for row in report["trace"]
                         if row["action"] == "event_received"
                     ),
-                    "2026-12-13T17:00:00+09:00",
+                    "2026-12-14T17:30:00+09:00",
                 )
             approved = reports["02-shopping-approved"]
             declined = reports["03-shopping-declined"]

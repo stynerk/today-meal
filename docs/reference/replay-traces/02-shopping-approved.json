@@ -1,6 +1,6 @@
 {
   "case": "02-shopping-approved",
-  "summary": "17시 저녁 제안의 장보기 질문에 가상 사용자가 승인해, 필요한 우유를 장보기 목록에 추가했습니다.",
+  "summary": "17시 30분 저녁 제안의 장보기 질문에 가상 사용자가 승인해, 필요한 우유를 장보기 목록에 추가했습니다.",
   "source": "synthetic-replay",
   "discord": "simulated",
   "model": "synthetic-response",
@@ -8,20 +8,20 @@
   "trace": [
     {
       "sequence": 1,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "event_received",
       "details": {
         "input": {
-          "scheduled_at": "2026-12-13T17:00:00+09:00",
+          "scheduled_at": "2026-12-14T17:30:00+09:00",
           "meal": "dinner",
-          "meal_date": "2026-12-13"
+          "meal_date": "2026-12-14"
         },
         "mode": "replay"
       }
     },
     {
       "sequence": 2,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "tool_called",
       "details": {
         "tool": "read_household",
@@ -48,7 +48,7 @@
     },
     {
       "sequence": 3,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "tool_called",
       "details": {
         "tool": "MealProposal",
@@ -57,7 +57,7 @@
     },
     {
       "sequence": 4,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "proposal_prepared",
       "details": {
         "proposal_id": 1,
@@ -76,9 +76,9 @@
             "우유"
           ],
           "event": {
-            "scheduled_at": "2026-12-13T17:00:00+09:00",
+            "scheduled_at": "2026-12-14T17:30:00+09:00",
             "meal": "dinner",
-            "meal_date": "2026-12-13"
+            "meal_date": "2026-12-14"
           },
           "available": [
             "감자",
@@ -92,7 +92,7 @@
             {
               "key": "우유",
               "name": "우유",
-              "needed_on": "2026-12-13"
+              "needed_on": "2026-12-14"
             }
           ]
         }
@@ -100,7 +100,7 @@
     },
     {
       "sequence": 5,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "delivery_started",
       "details": {
         "kind": "menu",
@@ -109,7 +109,7 @@
     },
     {
       "sequence": 6,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "delivered",
       "details": {
         "kind": "menu",
@@ -119,7 +119,7 @@
     },
     {
       "sequence": 7,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "menu_accepted",
       "details": {
         "proposal_id": 1,
@@ -129,7 +129,7 @@
     },
     {
       "sequence": 8,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "delivery_started",
       "details": {
         "kind": "shopping",
@@ -138,7 +138,7 @@
     },
     {
       "sequence": 9,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "delivered",
       "details": {
         "kind": "shopping",
@@ -148,7 +148,7 @@
     },
     {
       "sequence": 10,
-      "event_key": "2026-12-13:dinner",
+      "event_key": "2026-12-14:dinner",
       "action": "shopping_approved",
       "details": {
         "proposal_id": 1,
@@ -156,7 +156,7 @@
           {
             "key": "우유",
             "name": "우유",
-            "needed_on": "2026-12-13"
+            "needed_on": "2026-12-14"
           }
         ],
         "reason": "가상 사용자가 장보기 추가를 승인했습니다.",
@@ -167,7 +167,7 @@
   "shopping_list": [
     {
       "name": "우유",
-      "needed_on": "2026-12-13"
+      "needed_on": "2026-12-14"
     }
   ]
 }

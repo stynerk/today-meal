@@ -133,7 +133,8 @@ async function start() {
   byId('start').disabled = true;
   show('preview', false);
   show('clock');
-  setText('clock-time', '16:59');
+  setText('clock-time', '17:29');
+  setText('clock-label', '저녁 제안 시각');
   byId('experience').scrollIntoView({ block: 'nearest' });
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const duration = reduced ? 100 : 230;
@@ -218,8 +219,9 @@ function choosePreference(remember) {
   const source = remember ? 'correction' : 'once';
   const menu = examples[source][2];
   setText('clock-time', menu.meal.event.scheduled_at.slice(11, 16));
+  setText('clock-label', '아침 제안 시각');
   setStatus(remember ? '저장한 취향을 다음 아침에 반영했어요.' : '이번 저녁에만 반영했어요.');
-  showProposal(menu, source, '다음 날 아침 제안');
+  showProposal(menu, source, '다음 아침 제안');
 }
 
 async function load() {

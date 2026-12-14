@@ -1,6 +1,6 @@
 # 가족 식단 알리미
 
-서울 시간으로 매일 17:00에 저녁 메뉴 하나, 22:00에 다음 날 아침 메뉴 하나를 제안합니다. LangChain Deep Agents가 재고와 가족 선호, 최근 메뉴 반응을 읽고 메뉴와 이유, 조리 시간과 순서, 있는 재료와 살 재료를 정합니다.
+서울 시간으로 월~금 당일 07:30에 아침 메뉴 하나, 17:30에 저녁 메뉴 하나를 제안합니다. 아침에는 조리 시간이 10분 이내인 메뉴만 제안합니다. 토·일에는 알림을 보내지 않습니다. LangChain Deep Agents가 재고와 가족 선호, 최근 메뉴 반응을 읽고 메뉴와 이유, 조리 시간과 순서, 있는 재료와 살 재료를 정합니다.
 
 - **이대로 할게요**를 누르면 선택을 기록합니다. 필요한 재료가 있으면 장보기 목록에 담을지 따로 묻습니다.
 - **다른 메뉴**를 누르면 앞선 제안과 다른 메뉴 하나를 보냅니다.
@@ -18,7 +18,7 @@
 python -m meal_alert.demo_web
 ```
 
-브라우저에서 `http://127.0.0.1:8000/`을 열고 **오늘 저녁 제안 받아보기**를 누릅니다. 샘플 제안의 메뉴 선택, 다른 메뉴, 건너뛰기, 장보기 승인, 글 수정과 취향 선택을 직접 눌러볼 수 있습니다. **왜 이 메뉴?**에는 화면에 쓰인 가상 재생 기록의 근거가 나옵니다.
+브라우저에서 `http://127.0.0.1:8000/`을 열고 **오늘 저녁 제안 받아보기**를 누르면 17:30 제안을 체험할 수 있습니다. 샘플 제안의 메뉴 선택, 다른 메뉴, 건너뛰기, 장보기 승인, 글 수정과 취향 선택을 직접 눌러볼 수 있습니다. **왜 이 메뉴?**에는 화면에 쓰인 가상 재생 기록의 근거가 나옵니다.
 
 브라우저 체험은 가입과 API 키 없이 실행됩니다. 샘플 선택은 현재 페이지에만 유지됩니다. `--port 8001`처럼 포트를 지정할 수 있습니다.
 
@@ -45,37 +45,37 @@ python -m pip install -r requirements.txt
 
 토큰과 모델 키는 호스트의 비밀 관리 기능에서 주입합니다. GitHub와 Discord에는 올리지 않습니다. 같은 상태 DB를 사용하는 봇 프로세스는 한 개만 실행합니다.
 
-## 3. 17:00·22:00 이벤트 재생
+## 3. 평일 07:30·17:30 이벤트 재생
 
 저장소 밖의 임시 경로에서 실행합니다. 실제 Deep Agents 그래프와 읽기 도구를 실행하며, 모델 응답은 가상 데이터로 재생합니다. Discord와 모델 제공자에 연결하지 않습니다. 시나리오별로 빈 디렉터리를 사용하면 같은 시각을 독립적으로 확인할 수 있습니다.
 
 ```sh
 replay_dir="$(mktemp -d)"
-python -m meal_alert replay --at 2026-12-13T17:00:00+09:00 --scenario approve --data-dir "$replay_dir"
+python -m meal_alert replay --at 2026-12-14T17:30:00+09:00 --scenario approve --data-dir "$replay_dir"
 python -m meal_alert shopping --replay --data-dir "$replay_dir"
 python -m meal_alert history --replay --data-dir "$replay_dir"
 
-python -m meal_alert replay --at 2026-12-13T17:00:00+09:00 --scenario decline --data-dir "$(mktemp -d)"
-python -m meal_alert replay --at 2026-12-13T17:00:00+09:00 --scenario skip --data-dir "$(mktemp -d)"
-python -m meal_alert replay --at 2026-12-13T17:00:00+09:00 --scenario alternate --data-dir "$(mktemp -d)"
-python -m meal_alert replay --at 2026-12-13T22:00:00+09:00 --scenario no-shopping --data-dir "$(mktemp -d)"
+python -m meal_alert replay --at 2026-12-14T17:30:00+09:00 --scenario decline --data-dir "$(mktemp -d)"
+python -m meal_alert replay --at 2026-12-14T17:30:00+09:00 --scenario skip --data-dir "$(mktemp -d)"
+python -m meal_alert replay --at 2026-12-14T17:30:00+09:00 --scenario alternate --data-dir "$(mktemp -d)"
+python -m meal_alert replay --at 2026-12-15T07:30:00+09:00 --scenario no-shopping --data-dir "$(mktemp -d)"
 ```
 
 가상 글 답장과 취향 반영까지 재생하려면 다음을 실행합니다. 각 재생은 수정 제안과 이후 끼니의 제안을 출력합니다.
 
 ```sh
 correction_dir="$(mktemp -d)"
-python -m meal_alert replay --at 2026-12-13T17:00:00+09:00 --scenario correction-remember --data-dir "$correction_dir"
+python -m meal_alert replay --at 2026-12-14T17:30:00+09:00 --scenario correction-remember --data-dir "$correction_dir"
 python -m meal_alert history --replay --data-dir "$correction_dir"
-python -m meal_alert replay --at 2026-12-13T17:00:00+09:00 --scenario correction-once --data-dir "$(mktemp -d)"
-python -m meal_alert replay --at 2026-12-13T17:00:00+09:00 --scenario correction-one-off --data-dir "$(mktemp -d)"
+python -m meal_alert replay --at 2026-12-14T17:30:00+09:00 --scenario correction-once --data-dir "$(mktemp -d)"
+python -m meal_alert replay --at 2026-12-14T17:30:00+09:00 --scenario correction-one-off --data-dir "$(mktemp -d)"
 ```
 
 이미 정한 끼니, 반복 일정, 재고 변경과 외식 음식이 집 재고로 들어가지 않는 사례를 함께 재생합니다.
 
 ```sh
 updates_dir="$(mktemp -d)"
-python -m meal_alert replay --at 2026-12-14T17:00:00+09:00 --scenario household-updates --data-dir "$updates_dir"
+python -m meal_alert replay --at 2026-12-14T17:30:00+09:00 --scenario household-updates --data-dir "$updates_dir"
 python -m meal_alert history --replay --data-dir "$updates_dir"
 ```
 
@@ -120,9 +120,9 @@ python -m meal_alert export-traces
 
 `upcoming_needs`에는 이미 예정된 식사에 필요한 재료와 날짜를 적습니다. 이미 정한 끼니를 건너뛰려면 `skip_meals`에 날짜, `meal`(`dinner` 또는 `breakfast`), `reason`을 넣습니다. 아침은 **먹는 날**의 날짜를 적습니다. 두 목록은 생략할 수 있습니다.
 
-실전 Discord에서는 `오늘 저녁은 카레로 정했어요`, `매주 일요일 점심에 외식해요`, `지금은 주먹밥 키트 있다`처럼 한 건씩 보낼 수 있습니다. 해제는 `매주 일요일 점심 반복 일정을 해제해 주세요`, 재고 빼기는 `주먹밥 키트를 다 먹었어요`처럼 적습니다. 확인을 누른 뒤에는 별도 로컬 기록으로 반영되므로 원본 `household.json`은 그대로 둘 수 있습니다.
+실전 Discord에서는 `오늘 저녁은 카레로 정했어요`, `매주 월요일 저녁에 외식해요`, `지금은 주먹밥 키트 있다`처럼 한 건씩 보낼 수 있습니다. 해제는 `매주 월요일 저녁 반복 일정을 해제해 주세요`, 재고 빼기는 `주먹밥 키트를 다 먹었어요`처럼 적습니다. 확인을 누른 뒤에는 별도 로컬 기록으로 반영되므로 원본 `household.json`은 그대로 둘 수 있습니다.
 
-`미역국은 매주 일요일 점심에 가는 모임에서 주는 거라 집엔 없어`라고 적으면 그 끼니의 알림을 건너뛰고, 미역국은 집 재고에서 제외할지 함께 확인합니다. `일요일 점심은 매주 밖에서 먹어`처럼 요일을 먼저 적어도 됩니다.
+`미역국은 매주 일요일 점심에 가는 모임에서 주는 거라 집엔 없어`라고 적으면 반복 일정과 미역국의 집 재고 제외를 함께 확인합니다. 주말에는 저장된 일정과 관계없이 알림을 보내지 않습니다. `일요일 점심은 매주 밖에서 먹어`처럼 요일을 먼저 적어도 됩니다.
 
 ```sh
 export MEAL_MODEL='openai:gpt-5-mini'
@@ -130,7 +130,7 @@ python -m meal_alert check --data-dir "$MEAL_DATA_DIR"
 python -m meal_alert run --data-dir "$MEAL_DATA_DIR"
 ```
 
-`MEAL_DATA_DIR`에는 위에서 만든 디렉터리의 절대 경로를 지정합니다. `check`는 로컬 설정만 확인합니다. 17:00 시험을 하려면 HJ가 그 전에 `run`을 시작하고 실행 호스트와 프로세스를 유지합니다. 실제 판단에는 제공자 모델이 필요하고, 재고와 식단 관련 선호가 모델 입력에 포함됩니다.
+`MEAL_DATA_DIR`에는 위에서 만든 디렉터리의 절대 경로를 지정합니다. `check`는 로컬 설정만 확인합니다. 평일 07:30 또는 17:30에 자동 제안을 받으려면 그 시각 전에 `run`을 시작하고 실행 호스트와 프로세스를 유지합니다. 실제 판단에는 제공자 모델이 필요하고, 재고와 식단 관련 선호가 모델 입력에 포함됩니다.
 
 시각에 봇이 연결되어 있어야 이벤트를 처리합니다. 발송 결과가 불확실하면 중복 알림을 피하기 위해 보류 사유를 기록합니다.
 
