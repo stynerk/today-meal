@@ -105,13 +105,20 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual([item["name"] for item in output["shopping_items"]], ["감자"])
 
     def test_private_paths_reject_repository_and_symlinks(self):
-        with self.assertRaises(ConfigurationError):
-            external_path(Path(__file__).parent)
         with tempfile.TemporaryDirectory() as tmp:
-            target = Path(tmp) / "link"
-            target.symlink_to(Path(__file__).parent.absolute())
+            root = Path(tmp).resolve()
+            repository = root / "checkout"
+            (repository / ".git").mkdir(parents=True)
+            data = repository / "data"
+            data.mkdir()
+            link = root / "link"
+            link.symlink_to(data, target_is_directory=True)
+
+            self.assertEqual(external_path(root), root)
             with self.assertRaises(ConfigurationError):
-                external_path(target)
+                external_path(data)
+            with self.assertRaises(ConfigurationError):
+                external_path(link)
 
 
 class WorkflowTests(unittest.IsolatedAsyncioTestCase):
