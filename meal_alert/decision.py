@@ -199,8 +199,11 @@ def decide(
         else SYSTEM_PROMPT + REVISION_PROMPT,
     )
     meal = {"breakfast": "아침", "lunch": "점심", "dinner": "저녁"}[event.meal]
-    request_text = f"{event.meal_date} 오늘 {meal} 메뉴 하나를 준비해 줘."
+    request_text = f"{event.meal_date} {meal} 메뉴 하나를 준비해 줘."
+    quick_breakfast = event.meal == "breakfast" and event.meal_date.weekday() < 5
     if event.meal == "breakfast":
+        request_text += " 이 아침은 식사 날짜의 서울 시간 07:30 무렵에 먹어요."
+    if quick_breakfast:
         request_text += f" 재료 손질부터 완성까지 {BREAKFAST_MAX_MINUTES}분 이내인 메뉴만 제안해 줘."
     with tracing_context(enabled=False):
         state = agent.invoke(
@@ -217,7 +220,7 @@ def decide(
     proposal: Any = state.get("structured_response")
     if not has_read or not isinstance(proposal, MealProposal):
         raise DecisionError("읽기 도구를 완료한 구조화 응답을 얻지 못했어요.")
-    if event.meal == "breakfast" and proposal.minutes > BREAKFAST_MAX_MINUTES:
+    if quick_breakfast and proposal.minutes > BREAKFAST_MAX_MINUTES:
         raise DecisionError(
             f"아침 메뉴가 조리 시간 {BREAKFAST_MAX_MINUTES}분을 넘었어요."
         )

@@ -219,7 +219,7 @@ function choosePreference(remember) {
   const source = remember ? 'correction' : 'once';
   const menu = examples[source][2];
   setText('clock-time', menu.meal.event.scheduled_at.slice(11, 16));
-  setText('clock-label', '아침 제안 시각');
+  setText('clock-label', '다음 날 아침 제안 시각');
   setStatus(remember ? '저장한 취향을 다음 아침에 반영했어요.' : '이번 저녁에만 반영했어요.');
   showProposal(menu, source, '다음 아침 제안');
 }

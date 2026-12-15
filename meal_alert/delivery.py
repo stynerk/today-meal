@@ -3,8 +3,8 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from .service import format_proposal, format_shopping
-from .state import Store
+from .service import format_breakfast_reminder, format_proposal, format_shopping
+from .state import BREAKFAST_REMINDER, REMINDER_HELD, Store
 
 log = logging.getLogger(__name__)
 Send = Callable[[dict[str, Any], str], Awaitable[int]]
@@ -21,6 +21,13 @@ async def dispatch_pending(store: Store, send: Send) -> None:
             content = message["payload"]["label"]
         elif message["kind"] == "menu":
             content = format_proposal(message["payload"])
+        elif message["kind"] == BREAKFAST_REMINDER:
+            if message["proposal_state"] not in ("accepted", "offered"):
+                store.finish_delivery(message, None, REMINDER_HELD)
+                continue
+            content = format_breakfast_reminder(
+                message["payload"], confirmed=message["proposal_state"] == "accepted"
+            )
         else:
             content = format_shopping(message["payload"])
         try:

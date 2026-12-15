@@ -3,8 +3,9 @@
 **초등·미취학 자녀를 둔 맞벌이 부모에게, 묻기 전에 오늘의 메뉴 하나를 보내는 식단 비서입니다.**
 
 - 퇴근길마다 냉장고에 뭐가 있는지, 뭘 살지, 가족이 뭘 잘 먹는지 다시 생각해야 합니다.
-- 평일 서울 시간 **07:30 아침 · 17:30 저녁**에 있는 재료와 살 재료, 조리 순서를 담아 먼저 제안합니다. 아침 메뉴는 조리 10분 이내로 제한합니다.
-- 메뉴를 고른 뒤 필요한 재료만 승인해 장보기 목록에 담습니다. 글로 고친 취향은 **기억하기**를 눌러 다음 끼니에 반영할 수 있습니다. 이미 메뉴를 정한 끼니에는 제안하지 않습니다.
+- 주말을 포함해 서울 시간 **17:30에 오늘 저녁**, **22:00에 다음 날 아침**을 먼저 제안합니다. 월~금에 먹는 아침 메뉴는 조리 10분 이내로 제한합니다.
+- **07:30**에는 고른 아침 메뉴와 조리 순서를 다시 알립니다. 답이 없으면 전날 보낸 제안과 버튼을 다시 보여 줍니다. 건너뛰기를 골랐거나 전날 제안이 없으면 보내지 않습니다.
+- 필요한 재료만 승인해 장보기 목록에 담습니다. 글로 고친 취향은 **기억하기**를 눌러 다음 끼니에 반영합니다.
 
 ## 1. 바로 해 보기
 
@@ -33,7 +34,7 @@ trace_dir="$(mktemp -d)" && .venv/bin/python -m meal_alert export-traces --outpu
 
 ```mermaid
 flowchart TD
-    A["평일 끼니 이벤트"] --> B{"이미 정한 끼니인가?"}
+    A["17:30 저녁 · 22:00 다음 날 아침"] --> B{"이미 정한 끼니인가?"}
     B -->|예| C["이유를 기록하고 침묵"]
     B -->|아니요| D["Deep Agents 그래프"]
     D --> E["read_household · 재고, 취향, 최근 반응"]
@@ -43,10 +44,11 @@ flowchart TD
     F -->|통과| H["메뉴와 장보기·취향 후보"]
     H -->|승인| I["앱에서 SQLite에 목록·취향 저장"]
     H -->|거절 또는 건너뛰기| J["응답만 기록"]
+    K["07:30 아침 리마인드"] --> L["앱이 전날 제안과 응답을 읽고 재안내 또는 보류"]
 ```
 
 - `create_deep_agent`로 그래프를 구성합니다. 읽기 도구 `read_household`가 재고, 취향, 최근 메뉴 반응과 제외한 메뉴를 제공합니다. 메뉴 수정은 글 답장과 기존 제안도 참고합니다.
-- 구조화한 응답은 메뉴, 이유, 조리 시간, 순서, 재료를 담습니다. 앱은 읽기 도구 호출을 확인하고 필수 필드, 중복, 아침 10분 제한을 검증합니다.
+- 구조화한 응답은 메뉴, 이유, 조리 시간, 순서, 재료를 담습니다. 앱은 읽기 도구 호출을 확인하고 필수 필드, 중복, 평일 아침 10분 제한을 검증합니다. 07:30 리마인드에는 모델을 호출하지 않습니다.
 - 앱이 Discord 응답을 확인하고 장보기, 장기 취향, 글로 요청한 일정·재고 변경을 로컬에 저장합니다. 각 변경에는 해당 사용자의 별도 승인이 필요합니다.
 
 ## 3. 실행 기록
@@ -60,13 +62,13 @@ flowchart TD
 | 장보기 거절 | 필요한 우유를 알려 주고, 거절을 받아 목록을 유지했습니다. | [Markdown](docs/reference/replay-traces/03-shopping-declined.md) · [JSON](docs/reference/replay-traces/03-shopping-declined.json) |
 | 보류 | **오늘은 안 해요** 응답 뒤 추가 알림을 보내지 않았습니다. | [Markdown](docs/reference/replay-traces/04-deferred.md) · [JSON](docs/reference/replay-traces/04-deferred.json) |
 | 일정에 따른 침묵 | 버섯죽으로 이미 정한 끼니에는 모델 호출과 발송이 없었습니다. | [Markdown](docs/reference/replay-traces/05-silence.md) · [JSON](docs/reference/replay-traces/05-silence.json) |
-| 취향 반영 | 글 답장을 수용하고 **기억하기** 승인 뒤 다음 아침에는 브로콜리를 별도 접시에 냈습니다. | [Markdown](docs/reference/replay-traces/06-preference.md) · [JSON](docs/reference/replay-traces/06-preference.json) |
+| 취향 반영 | 글 답장과 **기억하기**를 반영해 22:00에 브로콜리를 별도 접시에 담는 다음 날 아침 메뉴를 제안했습니다. | [Markdown](docs/reference/replay-traces/06-preference.md) · [JSON](docs/reference/replay-traces/06-preference.json) |
 | 글로 정한 끼니의 침묵 | 먼저 글로 알려 준 일정을 확인했고, 저녁 시각에는 메뉴 제안을 보내지 않았습니다. | [Markdown](docs/reference/replay-traces/07-text-planned-silence.md) · [JSON](docs/reference/replay-traces/07-text-planned-silence.json) |
 
 ## 4. 기존 자산과 새로 만든 범위
 
 - **기존 자산** — LangChain Deep Agents와 LangChain의 구조화 응답, Pydantic 검증, Discord API와 `discord.py`, OpenAI 모델 연결 라이브러리, Python과 SQLite를 사용했습니다. 홈페이지는 Python 표준 라이브러리와 HTML·CSS·JavaScript로 동작합니다.
-- **대회 기간에 새로 만든 것** — 평일 끼니 이벤트, 재고·취향 읽기 도구, 메뉴 검증과 장보기 계산, Discord 확인 흐름, 취향·일정·재고 저장, 판단 기록, 가상 데이터와 재생 도구, 키 없는 홈페이지 체험을 구현했습니다.
+- **대회 기간에 새로 만든 것** — 끼니 이벤트와 아침 리마인드, 재고·취향 읽기 도구, 메뉴 검증과 장보기 계산, Discord 확인 흐름, 취향·일정·재고 저장, 판단 기록, 가상 데이터와 재생 도구, 키 없는 홈페이지 체험을 구현했습니다.
 
 ## 5. 알려진 한계
 
@@ -74,7 +76,7 @@ flowchart TD
 - 사진에서 재고를 자동 인식하는 기능은 없습니다. 사용자가 기록한 재고를 읽습니다.
 - 글로 받은 일정·재고 변경은 정해진 문장 규칙으로 해석합니다. 낯선 표현이나 한 문장에 여러 변경을 담은 경우는 놓칠 수 있어 다시 묻습니다.
 - 실사용 평가는 한 가족을 기준으로 진행했습니다.
-- 아침 조리 시간은 모델 추정치입니다. 10분을 넘긴 후보는 보내지 않습니다.
+- 조리 시간은 모델 추정치입니다. 월~금 아침 후보가 10분을 넘으면 보류합니다.
 - 장보기 목록은 로컬에 저장합니다. 주문이나 결제 기능은 없습니다.
 
 ## 6. 운영 설정
@@ -86,7 +88,7 @@ flowchart TD
 3. 실행 호스트에 `DISCORD_BOT_TOKEN`, `DISCORD_CHANNEL_ID`, `DISCORD_OWNER_ID`, 모델 키를 설정합니다. 아래 OpenAI 예는 `OPENAI_API_KEY`가 필요하며 실제 호출에 제공자 요금이 발생할 수 있습니다. 키는 호스트의 비밀 관리 기능으로 주입합니다.
 4. 저장소 밖의 비공개 디렉터리에 `household.json`과 운영 DB를 둡니다. [가상 재고 예제](examples/household.json)를 참고해 본인의 데이터를 채우고 해당 디렉터리의 절대 경로를 `MEAL_DATA_DIR`로 지정합니다. `upcoming_needs`와 `skip_meals`는 생략할 수 있고, 이미 정한 아침의 날짜는 먹는 날 기준입니다.
 
-1절에서 의존성을 설치한 뒤 다음 명령을 실행합니다.
+`MEAL_MODEL`은 `openai:`, `anthropic:`, `google_genai:` 중 하나로 시작하고 해당 제공자의 키를 사용합니다. 1절에서 의존성을 설치한 뒤 다음 명령을 실행합니다.
 
 ```sh
 export MEAL_MODEL='openai:gpt-5-mini'
@@ -112,4 +114,12 @@ replay_dir="$(mktemp -d)"
 
 ```sh
 .venv/bin/python -m meal_alert.demo_data
+```
+
+토요일 07:30 리마인드를 세 가지 전날 응답으로 재생합니다. 각 명령은 금요일 22:00 제안부터 시작하고 별도 데이터 디렉터리를 사용합니다.
+
+```sh
+for scenario in reminder-accepted reminder-unanswered reminder-skipped; do
+  .venv/bin/python -m meal_alert replay --at 2026-12-19T07:30:00+09:00 --scenario "$scenario" --data-dir "$(mktemp -d)"
+done
 ```

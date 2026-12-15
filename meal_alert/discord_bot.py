@@ -8,9 +8,9 @@ import discord
 from discord.ext import tasks
 
 from .delivery import DeliverySkipped, dispatch_pending
-from .domain import KST, MealEvent
-from .service import MealService, ProposalUnavailable
-from .state import Action
+from .domain import KST, MealEvent, breakfast_reminder_at
+from .service import MealService, ProposalUnavailable, format_breakfast_reminder
+from .state import BREAKFAST_REMINDER, REMINDER_HELD, Action
 
 log = logging.getLogger(__name__)
 HOUSEHOLD_BUTTONS = ((True, "맞아요"), (False, "아니에요"))
@@ -31,7 +31,7 @@ ACTION_LABELS = dict(MENU_BUTTONS + SHOPPING_BUTTONS + PREFERENCE_BUTTONS)
 ACK: dict[Action, str] = {
     "accept": "이 메뉴로 할게요.",
     "alternate": "다른 메뉴를 준비했어요.",
-    "skip": "오늘 제안을 건너뛰었어요.",
+    "skip": "이 끼니 제안을 건너뛰었어요.",
     "approve": "장보기 목록에 담았어요.",
     "decline": "장보기 목록에 담지 않았어요.",
     "remember": "다음 메뉴를 고를 때 반영할게요.",
@@ -53,10 +53,10 @@ class MealButton(
     discord.ui.DynamicItem[discord.ui.Button],
     template=r"meal-alert:(?P<proposal>\d+):(?P<action>accept|alternate|skip|approve|decline|remember|once)",
 ):
-    def __init__(self, proposal_id: int, action: Action):
+    def __init__(self, proposal_id: int, action: Action, *, label: str | None = None):
         super().__init__(
             discord.ui.Button(
-                label=ACTION_LABELS[action],
+                label=label or ACTION_LABELS[action],
                 style=discord.ButtonStyle.primary
                 if action in ("accept", "approve")
                 else discord.ButtonStyle.secondary,
@@ -177,19 +177,25 @@ class HouseholdButton(
 
 
 def button_choices(
-    kind: str, has_preference: bool = False
+    kind: str, has_preference: bool = False, *, tomorrow: bool = False
 ) -> tuple[tuple[Action, str], ...]:
     if kind == "shopping":
         return SHOPPING_BUTTONS
-    return MENU_BUTTONS + PREFERENCE_BUTTONS if has_preference else MENU_BUTTONS
+    choices = MENU_BUTTONS + PREFERENCE_BUTTONS if has_preference else MENU_BUTTONS
+    if not tomorrow:
+        return choices
+    return tuple(
+        (action, "내일은 안 해요" if action == "skip" else label)
+        for action, label in choices
+    )
 
 
 def buttons_for(
-    proposal_id: int, kind: str, has_preference: bool = False
+    proposal_id: int, kind: str, has_preference: bool = False, *, tomorrow: bool = False
 ) -> discord.ui.View:
     view = discord.ui.View(timeout=None)
-    for action, _ in button_choices(kind, has_preference):
-        view.add_item(MealButton(proposal_id, action))
+    for action, label in button_choices(kind, has_preference, tomorrow=tomorrow):
+        view.add_item(MealButton(proposal_id, action, label=label))
     return view
 
 
@@ -232,30 +238,54 @@ class MealBot(discord.Client):
         return channel
 
     async def send_meal(self, message: dict[str, Any], content: str) -> int:
-        if self.meals.mode == "live" and message["kind"] in ("menu", "shopping"):
+        kind = message["kind"]
+        event = None
+        now = datetime.now(KST)
+        if kind in ("menu", "shopping", BREAKFAST_REMINDER):
             event = MealEvent.model_validate(message["payload"]["event"])
-            now = datetime.now(KST)
-            if (
-                event != MealEvent.matching(event.scheduled_at)
-                or event.meal_date != now.date()
-                or now < event.scheduled_at
-            ):
-                raise DeliverySkipped(
-                    "오늘의 알림 시각에 해당하지 않아 발송하지 않았어요."
-                )
+            if self.meals.mode == "live":
+                if kind == BREAKFAST_REMINDER:
+                    at = breakfast_reminder_at(now)
+                    eligible = at is not None and event == MealEvent.breakfast_for(
+                        at.date()
+                    )
+                else:
+                    scheduled_today = now.date() == event.scheduled_at.date()
+                    responding_on_meal_day = now.date() == event.meal_date and (
+                        kind == "shopping" or bool(message.get("follows_sent_menu"))
+                    )
+                    eligible = (
+                        event == MealEvent.matching(event.scheduled_at)
+                        and now >= event.scheduled_at
+                        and (scheduled_today or responding_on_meal_day)
+                    )
+                if not eligible:
+                    raise DeliverySkipped("알림 시각이 지나 발송하지 않았어요.")
         channel = self.private_channel()
-        if message["kind"] == "clarification":
+        if kind == "clarification":
             sent = await channel.send(content, nonce=message["nonce"])
             return sent.id
-        if message["kind"] == "household":
+        if kind == "household":
             view = discord.ui.View(timeout=None)
             for confirm, _ in HOUSEHOLD_BUTTONS:
                 view.add_item(HouseholdButton(message["id"], confirm))
         else:
+            if kind == BREAKFAST_REMINDER:
+                # An answer can arrive after the outbox was claimed.
+                state = self.meals.store.proposal_state(message["proposal_id"])
+                if state not in ("offered", "accepted"):
+                    raise DeliverySkipped(REMINDER_HELD)
+                if state == "accepted":
+                    content = format_breakfast_reminder(
+                        message["payload"], confirmed=True
+                    )
+                    sent = await channel.send(content, nonce=message["nonce"])
+                    return sent.id
             view = buttons_for(
                 message["proposal_id"],
-                message["kind"],
+                kind,
                 bool(message["payload"].get("preference")),
+                tomorrow=event is not None and event.meal_date > now.date(),
             )
         sent = await channel.send(
             content,
@@ -307,7 +337,9 @@ class MealBot(discord.Client):
     async def meal_timer(self) -> None:
         if not self.is_ready():
             return
-        event = MealEvent.matching(datetime.now(KST))
+        now = datetime.now(KST)
+        event = MealEvent.matching(now)
+        reminder_at = breakfast_reminder_at(now)
         try:
             if event:
                 try:
@@ -316,6 +348,18 @@ class MealBot(discord.Client):
                     self.meals.hold(event, str(exc))
                 else:
                     await asyncio.to_thread(self.meals.scheduled, event)
+            elif reminder_at is not None:
+                unavailable = None
+                try:
+                    self.private_channel()
+                except ChannelUnavailable as exc:
+                    unavailable = str(exc)
+                await asyncio.to_thread(
+                    self.meals.store.queue_breakfast_reminder,
+                    reminder_at,
+                    mode=self.meals.mode,
+                    unavailable=unavailable,
+                )
             await dispatch_pending(self.meals.store, self.send_meal)
         except Exception as exc:  # noqa: BLE001 — one failed tick must not stop future meal notifications.
             log.warning("시각 이벤트 처리 보류 (%s)", type(exc).__name__)

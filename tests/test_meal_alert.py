@@ -16,13 +16,21 @@ from langchain_core.messages import AIMessage
 
 from meal_alert.__main__ import SAMPLE, ConfigurationError, external_path
 from meal_alert.decision import ReplayModel, replay_model
-from meal_alert.delivery import dispatch_pending
+from meal_alert.delivery import DeliverySkipped, dispatch_pending
 from meal_alert.discord_bot import MealBot, MealButton, buttons_for
-from meal_alert.domain import KST, Household, MealEvent, MealProposal, MealRevision
+from meal_alert.domain import (
+    KST,
+    Household,
+    MealEvent,
+    MealProposal,
+    MealRevision,
+    breakfast_reminder_at,
+)
 from meal_alert.service import MealService, ProposalUnavailable, build_payload
-from meal_alert.state import Store
+from meal_alert.state import BREAKFAST_REMINDER, Store
 
 WHEN = datetime(2026, 12, 14, 17, 30, tzinfo=KST)
+TONIGHT = WHEN.replace(hour=22, minute=0)
 
 
 def meal_event(when: datetime = WHEN) -> MealEvent:
@@ -33,39 +41,45 @@ def meal_event(when: datetime = WHEN) -> MealEvent:
 
 
 class ScheduleTests(unittest.TestCase):
-    def test_seoul_same_day_slots_are_independent_of_host_timezone(self):
-        friday = WHEN.replace(day=18)
+    def test_seoul_slots_are_independent_of_host_timezone(self):
+        friday = TONIGHT.replace(day=18)
+        saturday = WHEN.replace(day=19)
+        sunday = TONIGHT.replace(day=20)
         monday = WHEN.replace(day=21, hour=7)
         try:
             with patch.dict(os.environ, {"TZ": "America/Los_Angeles"}):
                 time.tzset()
                 west_coast = ZoneInfo("America/Los_Angeles")
-                breakfast = meal_event(monday.astimezone(west_coast))
+                breakfast = meal_event(friday.astimezone(west_coast))
                 self.assertEqual(
                     (breakfast.meal, breakfast.meal_date, breakfast.scheduled_at),
-                    ("breakfast", monday.date(), monday),
+                    ("breakfast", saturday.date(), friday),
                 )
-                dinner = meal_event(friday.astimezone(UTC))
+                dinner = meal_event(saturday.astimezone(UTC))
                 self.assertEqual(
                     (dinner.meal, dinner.meal_date, dinner.scheduled_at),
-                    ("dinner", friday.date(), friday),
+                    ("dinner", saturday.date(), saturday),
                 )
-                for day in (19, 20):
-                    for hour in (7, 17):
-                        weekend = WHEN.replace(day=day, hour=hour)
-                        self.assertIsNone(
-                            MealEvent.matching(weekend.astimezone(west_coast))
-                        )
+                self.assertEqual(
+                    meal_event(sunday.astimezone(UTC)).meal_date, monday.date()
+                )
+                for at in (monday, monday.replace(day=19), monday.replace(day=20)):
+                    self.assertEqual(
+                        breakfast_reminder_at(at.astimezone(west_coast)), at
+                    )
+                    self.assertIsNone(MealEvent.matching(at.astimezone(west_coast)))
         finally:
             time.tzset()
-        self.assertEqual(dinner.following(), breakfast)
-        self.assertEqual(breakfast.following().scheduled_at, monday.replace(hour=17))
+        self.assertEqual(breakfast.following(), dinner)
+        self.assertEqual(
+            dinner.following().scheduled_at, saturday.replace(hour=22, minute=0)
+        )
 
-    def test_only_two_weekday_slots_match(self):
+    def test_only_proposal_slots_match(self):
         self.assertEqual(
             meal_event(WHEN.replace(second=59, microsecond=313)).scheduled_at, WHEN
         )
-        for hour, minute in ((7, 29), (7, 31), (17, 0), (17, 31), (22, 0), (12, 0)):
+        for hour, minute in ((7, 29), (7, 31), (17, 0), (17, 31), (22, 30), (12, 0)):
             with self.subTest(hour=hour, minute=minute):
                 self.assertIsNone(
                     MealEvent.matching(WHEN.replace(hour=hour, minute=minute))
@@ -205,8 +219,8 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.audit()[-1]["details"]["reason"], "오늘은 안 해요")
 
     async def test_alternate_uses_history_and_rejects_previous_message(self):
-        initial = await self.propose(WHEN.replace(hour=7))
-        self.assertIn("12월 14일 아침 · 배와 오트밀", self.delivered[-1][1])
+        initial = await self.propose(TONIGHT)
+        self.assertIn("12월 15일 아침 · 배와 오트밀", self.delivered[-1][1])
         self.assertEqual(self.delivered[-1][0]["payload"]["minutes"], 10)
         self.assertTrue(
             await asyncio.to_thread(self.service.action, "alternate", *initial)
@@ -281,19 +295,24 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
             ]
         )
 
-    async def test_slow_breakfast_is_held_without_delivery_but_dinner_is_allowed(self):
+    async def test_slow_weekday_breakfast_is_held_but_weekend_and_dinner_are_allowed(
+        self,
+    ):
         with patch.object(
             self.service, "model", side_effect=lambda *_: self.duration_model(11)
         ):
-            self.assertFalse(self.service.scheduled(meal_event(WHEN.replace(hour=7))))
+            self.assertFalse(self.service.scheduled(meal_event(TONIGHT)))
             self.assertIn("10분", self.store.audit()[-1]["details"]["reason"])
             self.assertIsNone(self.store.take_delivery())
             self.assertTrue(self.service.scheduled(meal_event()))
+            self.assertTrue(self.service.scheduled(meal_event(TONIGHT.replace(day=18))))
         await dispatch_pending(self.store, self.send)
-        self.assertEqual(self.delivered[0][0]["payload"]["minutes"], 11)
+        self.assertEqual(
+            [record["payload"]["minutes"] for record, _ in self.delivered], [11, 11]
+        )
 
     async def test_slow_breakfast_alternate_and_revision_leave_original_offer(self):
-        proposal, message = await self.propose(WHEN.replace(hour=7))
+        proposal, message = await self.propose(TONIGHT)
         with (
             patch.object(self.service, "model", return_value=self.duration_model(11)),
             self.assertRaises(ProposalUnavailable),
@@ -311,6 +330,135 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         await dispatch_pending(self.store, self.send)
         self.assertEqual(len(self.delivered), 1)
         self.assertTrue(self.service.action("accept", proposal, message))
+
+    async def test_accepted_replacement_gets_one_short_reminder_with_no_model_call(
+        self,
+    ):
+        original = await self.propose(TONIGHT)
+        self.assertTrue(self.service.action("alternate", *original))
+        await dispatch_pending(self.store, self.send)
+        replacement = self.last_ids()
+        self.assertNotEqual(original, replacement)
+        self.assertTrue(self.service.action("accept", *replacement))
+        await dispatch_pending(self.store, self.send)
+        before = len(self.delivered)
+        at = (TONIGHT + timedelta(days=1)).replace(hour=7, minute=30)
+        with (
+            patch.object(self.service, "model") as model,
+            patch.object(self.service, "household") as household,
+        ):
+            outcomes = await asyncio.gather(
+                *(
+                    asyncio.to_thread(
+                        self.store.queue_breakfast_reminder, at, mode="replay"
+                    )
+                    for _ in range(3)
+                )
+            )
+            self.assertEqual(sorted(outcomes), [False, False, True])
+            await dispatch_pending(self.store, self.send)
+            model.assert_not_called()
+            household.assert_not_called()
+        self.assertEqual(len(self.delivered), before + 1)
+        report, content = self.delivered[-1]
+        self.assertEqual(report["kind"], BREAKFAST_REMINDER)
+        self.assertEqual(report["proposal_id"], replacement[0])
+        self.assertIn(report["payload"]["menu"], content)
+        self.assertIn(report["payload"]["steps"][0], content)
+        self.assertNotIn(report["payload"]["reason"], content)
+        self.assertFalse(
+            self.service.action("skip", report["proposal_id"], 1000 + report["id"])
+        )
+
+    async def test_unanswered_reminder_buttons_share_original_proposal_state(self):
+        original = await self.propose(TONIGHT)
+        at = (TONIGHT + timedelta(days=1)).replace(hour=7, minute=30)
+        self.assertTrue(self.store.queue_breakfast_reminder(at, mode="replay"))
+        self.service.mode = "live"
+        bot = MealBot(self.service, channel_id=99, owner_id=88)
+        self.addAsyncCleanup(bot.close)
+        channel = SimpleNamespace(send=AsyncMock(return_value=SimpleNamespace(id=1200)))
+        with (
+            patch.object(bot, "private_channel", return_value=channel),
+            patch("meal_alert.discord_bot.datetime") as clock,
+            patch("meal_alert.service.datetime") as service_clock,
+        ):
+            clock.now.return_value = service_clock.now.return_value = at
+            await dispatch_pending(self.store, bot.send_meal)
+            view = channel.send.call_args.kwargs["view"]
+            self.assertEqual(
+                [item.item.label for item in view.children],
+                ["이대로 할게요", "다른 메뉴", "오늘은 안 해요"],
+            )
+            self.assertIn("어젯밤 아침 제안", channel.send.call_args.args[0])
+            self.assertTrue(self.service.action("accept", original[0], 1200))
+            self.assertFalse(self.service.action("skip", *original))
+
+    async def test_skip_after_reminder_claim_stops_delivery_and_records_reason(self):
+        original = await self.propose(TONIGHT)
+        at = (TONIGHT + timedelta(days=1)).replace(hour=7, minute=30)
+        self.assertTrue(self.store.queue_breakfast_reminder(at, mode="replay"))
+        reminder = self.store.take_delivery()
+        assert reminder is not None
+        self.assertTrue(self.service.action("skip", *original))
+        bot = MealBot(self.service, channel_id=99, owner_id=88)
+        self.addAsyncCleanup(bot.close)
+        channel = SimpleNamespace(send=AsyncMock())
+        with (
+            patch.object(bot, "private_channel", return_value=channel),
+            self.assertRaises(DeliverySkipped),
+        ):
+            await bot.send_meal(reminder, "아침 리마인드")
+        channel.send.assert_not_awaited()
+        self.assertFalse(self.store.queue_breakfast_reminder(at, mode="replay"))
+
+    async def test_missing_previous_delivery_holds_reminder_once(self):
+        event = meal_event(TONIGHT)
+        self.assertTrue(self.service.scheduled(event))
+        at = (TONIGHT + timedelta(days=1)).replace(hour=7, minute=30)
+        self.assertFalse(self.store.queue_breakfast_reminder(at, mode="replay"))
+        self.assertFalse(self.store.queue_breakfast_reminder(at, mode="replay"))
+        decisions = [
+            row
+            for row in self.store.audit()
+            if row["event_key"] == f"{event.key}-reminder"
+        ]
+        self.assertEqual(
+            [row["action"] for row in decisions],
+            ["breakfast_reminder_received", "held"],
+        )
+        self.assertIn("보낸", decisions[-1]["details"]["reason"])
+
+    async def test_live_night_before_breakfast_and_morning_replacement_send(self):
+        self.assertTrue(self.service.scheduled(meal_event(TONIGHT)))
+        self.service.mode = "live"
+        bot = MealBot(self.service, channel_id=99, owner_id=88)
+        self.addAsyncCleanup(bot.close)
+        channel = SimpleNamespace(
+            send=AsyncMock(
+                side_effect=[
+                    SimpleNamespace(id=1200),
+                    SimpleNamespace(id=1201),
+                ]
+            )
+        )
+        with (
+            patch.object(bot, "private_channel", return_value=channel),
+            patch("meal_alert.discord_bot.datetime") as clock,
+            patch("meal_alert.service.datetime") as service_clock,
+        ):
+            clock.now.return_value = TONIGHT + timedelta(minutes=1)
+            await dispatch_pending(self.store, bot.send_meal)
+            self.assertEqual(
+                channel.send.call_args.kwargs["view"].children[-1].item.label,
+                "내일은 안 해요",
+            )
+            morning = (TONIGHT + timedelta(days=1)).replace(hour=7, minute=30)
+            clock.now.return_value = service_clock.now.return_value = morning
+            self.assertTrue(self.service.action("alternate", 1, 1200))
+            await dispatch_pending(self.store, bot.send_meal)
+            self.assertEqual(channel.send.await_count, 2)
+            self.assertIn("12월 15일 아침", channel.send.call_args.args[0])
 
     async def test_structured_proposal_without_read_cannot_send(self):
         dish = MealProposal(
@@ -370,9 +518,7 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(send.await_count, 1)
         self.assertEqual(self.actions()[-1], "held")
         self.assertTrue(
-            await asyncio.to_thread(
-                self.service.scheduled, meal_event(WHEN.replace(hour=7))
-            )
+            await asyncio.to_thread(self.service.scheduled, meal_event(TONIGHT))
         )
         taken = self.store.take_delivery()
         self.assertIsNotNone(taken)

@@ -9,9 +9,10 @@ KST = ZoneInfo("Asia/Seoul")
 MealKind = Literal["dinner", "breakfast", "lunch"]
 BREAKFAST_AT = time(7, 30)
 DINNER_AT = time(17, 30)
+BREAKFAST_PROPOSAL_AT = time(22)
 MEAL_TIMES: dict[time, MealKind] = {
-    BREAKFAST_AT: "breakfast",
     DINNER_AT: "dinner",
+    BREAKFAST_PROPOSAL_AT: "breakfast",
 }
 ShortText = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)
@@ -69,23 +70,43 @@ class MealEvent(StrictModel):
 
     @classmethod
     def matching(cls, when: datetime) -> "MealEvent | None":
-        if when.utcoffset() is None:
-            raise ValueError("시간대가 포함된 시각을 입력하세요.")
-        local = when.astimezone(KST).replace(second=0, microsecond=0)
+        local = kst_minute(when)
         meal = MEAL_TIMES.get(local.time())
-        if local.weekday() >= 5 or meal is None:
+        if meal is None:
             return None
-        return cls(scheduled_at=local, meal=meal, meal_date=local.date())
+        meal_date = local.date() + timedelta(days=meal == "breakfast")
+        return cls(scheduled_at=local, meal=meal, meal_date=meal_date)
+
+    @classmethod
+    def breakfast_for(cls, meal_date: date) -> "MealEvent":
+        return cls(
+            scheduled_at=datetime.combine(
+                meal_date - timedelta(days=1), BREAKFAST_PROPOSAL_AT, KST
+            ),
+            meal="breakfast",
+            meal_date=meal_date,
+        )
 
     def following(self) -> "MealEvent":
-        day = self.meal_date
-        after = self.scheduled_at
+        after = self.scheduled_at.astimezone(KST)
+        day = after.date()
         while True:
             for at in MEAL_TIMES:
                 when = datetime.combine(day, at, KST)
                 if when > after and (event := self.matching(when)) is not None:
                     return event
             day += timedelta(days=1)
+
+
+def kst_minute(when: datetime) -> datetime:
+    if when.utcoffset() is None:
+        raise ValueError("시간대가 포함된 시각을 입력하세요.")
+    return when.astimezone(KST).replace(second=0, microsecond=0)
+
+
+def breakfast_reminder_at(when: datetime) -> datetime | None:
+    local = kst_minute(when)
+    return local if local.time() == BREAKFAST_AT else None
 
 
 class MealProposal(StrictModel):

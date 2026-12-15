@@ -5,7 +5,7 @@ from typing import Any
 
 from .delivery import dispatch_pending
 from .discord_bot import HOUSEHOLD_BUTTONS
-from .domain import BREAKFAST_AT, DINNER_AT, KST, Household, MealEvent, MealProposal
+from .domain import DINNER_AT, KST, Household, MealEvent, MealProposal
 from .replay_correction import CorrectionReplayModel
 from .service import MealService
 from .state import Store
@@ -116,19 +116,16 @@ async def run_household_replay(
     recurrence = store.household_updates().hold_reason(lunch)
     if recurrence is None or recurrence[0] != "confirmed_recurring_meal" or calls:
         return 1
-    if any(
-        MealEvent.matching(datetime.combine(sunday, at, KST)) is not None
-        for at in (BREAKFAST_AT, time(12), DINNER_AT)
-    ):
+    if MealEvent.matching(when) is not None:
         return 1
     await dispatch_pending(store, sender)
     if len(simulated) != len(inputs):
         return 1
     emit(
-        "일요일 점심 반복 일정은 저장됐습니다. 주말 시각 이벤트·읽기·모델 호출·끼니 발송 0건."
+        "일요일 점심 반복 일정은 저장됐습니다. 점심 시각 이벤트·읽기·모델 호출·끼니 발송 0건."
     )
-    morning = MealEvent.matching(datetime.combine(today, BREAKFAST_AT, KST))
-    if morning is None or service.scheduled(morning):
+    morning = MealEvent.breakfast_for(today)
+    if service.scheduled(morning):
         return 1
     rejection = [
         row
