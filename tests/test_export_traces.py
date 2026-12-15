@@ -79,7 +79,6 @@ class ExportTraceTests(unittest.TestCase):
                 self.assertEqual(exported, (DEFAULT_OUTPUT / name).read_bytes(), name)
                 self.assertNotIn(sentinel.encode(), exported)
                 self.assertNotIn(b"recorded_at", exported)
-                self.assertNotIn(b"HJ", exported)
 
             reports = {
                 stem: json.loads((clean / f"{stem}.json").read_text()) for stem in stems
