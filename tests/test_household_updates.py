@@ -24,35 +24,40 @@ LUNCH = MealEvent(
     meal="lunch",
     meal_date=TODAY,
 )
-PLANNED = "오늘 점심은 미역국이라 패스해도 돼"
-RECURRING = "미역국은 매주 일요일 점심에 밖에서 먹는 거라 집엔 없어"
-CANCEL = "매주 일요일 점심 반복 일정 해제해 주세요"
-ADD = "지금은 유부초밥 키트 있다"
-REMOVE = "유부초밥 키트를 재고에서 빼 주세요"
+RECURRING_LUNCH = MealEvent(
+    scheduled_at=datetime.fromisoformat("2026-12-18T12:00:00+09:00"),
+    meal="lunch",
+    meal_date=date(2026, 12, 18),
+)
+PLANNED = "오늘 점심은 양배추국이라 패스해도 돼"
+RECURRING = "양배추국은 매주 금요일 점심에 밖에서 먹는 거라 집엔 없어"
+CANCEL = "매주 금요일 점심 반복 일정 해제해 주세요"
+ADD = "지금은 타코 키트 있다"
+REMOVE = "타코 키트를 재고에서 빼 주세요"
 
 
 class HouseholdParserTests(unittest.TestCase):
     def test_exact_example_inputs_and_clear_commands(self):
         cases = (
             (PLANNED, "planned", "2026-12-13:lunch", False, ""),
-            (RECURRING, "recurring", "6:lunch", False, "미역국"),
-            (CANCEL, "recurring", "6:lunch", True, ""),
-            (ADD, "inventory", "유부초밥키트", False, ""),
-            (REMOVE, "inventory", "유부초밥키트", True, ""),
+            (RECURRING, "recurring", "4:lunch", False, "양배추국"),
+            (CANCEL, "recurring", "4:lunch", True, ""),
+            (ADD, "inventory", "타코키트", False, ""),
+            (REMOVE, "inventory", "타코키트", True, ""),
             ("집에 국이 남았어요", "inventory", "국", False, ""),
             (
-                "미역국은 매주 일요일 점심에 모임에서 나오는 거라 집에는 그 국이 없어요",
+                "양배추국은 매주 금요일 점심에 모임에서 나오는 거라 집에는 그 국이 없어요",
                 "recurring",
-                "6:lunch",
+                "4:lunch",
                 False,
-                "미역국",
+                "양배추국",
             ),
             (
-                "미역국은 매주 일요일 점심에 모임에서 주시는 거여서 집에 없어요",
+                "양배추국은 매주 금요일 점심에 모임에서 주시는 거여서 집에 없어요",
                 "recurring",
-                "6:lunch",
+                "4:lunch",
                 False,
-                "미역국",
+                "양배추국",
             ),
             ("토요일 저녁엔 매번 외식이야", "recurring", "5:dinner", False, ""),
         )
@@ -68,15 +73,15 @@ class HouseholdParserTests(unittest.TestCase):
     def test_ambiguous_or_external_statements_never_become_updates(self):
         for text in (
             "밖에서 먹고 국이 남았어요",
-            "식당에 유부초밥 키트가 있어",
+            "식당에 타코 키트가 있어",
             "오늘 저녁 외식 안 해요",
-            "매주 일요일 점심에 밖에서 안 먹어요",
-            "미역국은 매주 일요일 점심에 모임에서 안 주는 거라 집엔 없어",
-            "미역국은 매주 일요일 점심에 모임에서 주는 거라 집엔 없을 때도 있어",
-            "미역국은 매주 일요일 점심에 모임에서 주는 거라 집엔 없지 않아",
-            "미역국은 매주 일요일 점심에 모임에서 주는 거라 집엔 칼이 없어",
+            "매주 금요일 점심에 밖에서 안 먹어요",
+            "양배추국은 매주 금요일 점심에 모임에서 안 주는 거라 집엔 없어",
+            "양배추국은 매주 금요일 점심에 모임에서 주는 거라 집엔 없을 때도 있어",
+            "양배추국은 매주 금요일 점심에 모임에서 주는 거라 집엔 없지 않아",
+            "양배추국은 매주 금요일 점심에 모임에서 주는 거라 집엔 칼이 없어",
             "키트가 있어요?",
-            "유부초밥 키트랑 떡이 있어",
+            "타코 키트랑 떡이 있어",
             "이번 주 일요일 반복 일정 취소해 주세요",
             "브로콜리는 따로 담아 주세요.",
         ):
@@ -139,7 +144,7 @@ class HouseholdUpdateTests(unittest.IsolatedAsyncioTestCase):
             Store(self.path).household_updates().hold_reason(LUNCH),
             (
                 "confirmed_planned_meal",
-                "미역국이라 패스해도 돼",
+                "양배추국이라 패스해도 돼",
             ),
         )
 
@@ -149,16 +154,22 @@ class HouseholdUpdateTests(unittest.IsolatedAsyncioTestCase):
                 *(await self.request(1, RECURRING)), True
             )
         )
-        before = self.store.household_updates().hold_reason(LUNCH)
+        before = self.store.household_updates().hold_reason(RECURRING_LUNCH)
         self.assertIsNotNone(before)
         remove = await self.request(2, CANCEL)
-        self.assertEqual(self.store.household_updates().hold_reason(LUNCH), before)
+        self.assertEqual(
+            self.store.household_updates().hold_reason(RECURRING_LUNCH), before
+        )
         self.assertTrue(self.store.answer_household_change(*remove, False))
-        self.assertEqual(self.store.household_updates().hold_reason(LUNCH), before)
+        self.assertEqual(
+            self.store.household_updates().hold_reason(RECURRING_LUNCH), before
+        )
         self.assertTrue(
             self.store.answer_household_change(*(await self.request(3, CANCEL)), True)
         )
-        self.assertIsNone(Store(self.path).household_updates().hold_reason(LUNCH))
+        self.assertIsNone(
+            Store(self.path).household_updates().hold_reason(RECURRING_LUNCH)
+        )
 
     async def test_saved_weekday_schedule_and_planned_meal_hold_new_slots(self):
         requests = (
@@ -191,13 +202,13 @@ class HouseholdUpdateTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_inventory_remove_requires_approval_and_duplicate_is_audited(self):
         pantry = Pantry(
-            confirmed=["감자"], freezer=["유부초밥 키트"], uncertain=["미역국"]
+            confirmed=["감자"], freezer=["타코 키트"], uncertain=["양배추국"]
         )
         add = await self.request(1, ADD)
         self.assertEqual(self.store.household_updates().pantry(pantry), pantry)
         self.assertTrue(self.store.answer_household_change(*add, True))
         confirmed = self.store.household_updates().pantry(pantry)
-        self.assertEqual(confirmed.confirmed, ["감자", "유부초밥 키트"])
+        self.assertEqual(confirmed.confirmed, ["감자", "타코 키트"])
         self.assertEqual(confirmed.freezer, [])
         self.assertFalse(self.service.handle_text(1, ADD, today=TODAY))
         remove = await self.request(2, REMOVE)
@@ -213,14 +224,14 @@ class HouseholdUpdateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sorted(replies), [False, True])
         self.assertEqual(
             Store(self.path).household_updates().pantry(pantry),
-            Pantry(confirmed=["감자"], uncertain=["미역국"]),
+            Pantry(confirmed=["감자"], uncertain=["양배추국"]),
         )
         actions = [row["action"] for row in self.store.audit()]
         self.assertEqual(actions.count("household_answer_duplicate"), 1)
         self.assertEqual(actions.count("household_input_duplicate"), 1)
 
     async def test_explicit_absence_overrides_stale_pantry_until_reconfirmed(self):
-        pantry = Pantry(confirmed=["미역국"])
+        pantry = Pantry(confirmed=["양배추국"])
         self.assertTrue(
             self.store.answer_household_change(
                 *(await self.request(1, RECURRING)), True
@@ -229,15 +240,15 @@ class HouseholdUpdateTests(unittest.IsolatedAsyncioTestCase):
         updates = self.store.household_updates()
         self.assertEqual(updates.pantry(pantry).confirmed, [])
         self.assertEqual(
-            updates.unavailable_away_dishes(updates.pantry(pantry)), ["미역국"]
+            updates.unavailable_away_dishes(updates.pantry(pantry)), ["양배추국"]
         )
         self.assertTrue(
             self.store.answer_household_change(
-                *(await self.request(2, "집에 미역국이 남았어요")), True
+                *(await self.request(2, "집에 양배추국이 남았어요")), True
             )
         )
         updated = Store(self.path).household_updates()
-        self.assertEqual(updated.pantry(pantry).confirmed, ["미역국"])
+        self.assertEqual(updated.pantry(pantry).confirmed, ["양배추국"])
         self.assertEqual(updated.unavailable_away_dishes(updated.pantry(pantry)), [])
 
     async def test_existing_sqlite_gains_household_storage(self):
@@ -298,7 +309,7 @@ class HouseholdUpdateTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.store.household_updates().inventory, {})
             interaction.message.id = 2001
             await button.callback(interaction)
-            self.assertIn("유부초밥키트", self.store.household_updates().inventory)
+            self.assertIn("타코키트", self.store.household_updates().inventory)
 
     async def test_review_examples_reach_discord_confirmation_and_apply_only_after_it(
         self,
@@ -308,24 +319,24 @@ class HouseholdUpdateTests(unittest.IsolatedAsyncioTestCase):
         channel = SimpleNamespace(id=99, send=AsyncMock())
         examples = (
             (
-                "미역국은 매주 일요일 점심에 가는 모임에서 주는 거라 집엔 없어",
-                ("매주 일요일 점심", "건너뛰고", "‘미역국’ 재고가 집에 없다고"),
+                "양배추국은 매주 금요일 점심에 지역 행사에서 주는 거라 집엔 없어",
+                ("매주 금요일 점심", "건너뛰고", "‘양배추국’ 재고가 집에 없다고"),
                 "recurring",
-                "6:lunch",
+                "4:lunch",
             ),
             (
-                "미역국은 매주 일요일 점심에 ~ 주는 거라 집엔 없어",
-                ("매주 일요일 점심", "‘미역국’ 재고가 집에 없다고"),
+                "양배추국은 매주 금요일 점심에 ~ 주는 거라 집엔 없어",
+                ("매주 금요일 점심", "‘양배추국’ 재고가 집에 없다고"),
                 "recurring",
-                "6:lunch",
+                "4:lunch",
             ),
             (PLANNED, ("점심 알림", "건너뛸까요"), "planned", None),
-            (ADD, ("‘유부초밥 키트’ 재고를 추가할까요",), "inventory", "유부초밥키트"),
+            (ADD, ("‘타코 키트’ 재고를 추가할까요",), "inventory", "타코키트"),
             (
-                "일요일 점심은 매주 밖에서 먹어",
-                ("매주 일요일 점심", "건너뛸까요"),
+                "금요일 점심은 매주 밖에서 먹어",
+                ("매주 금요일 점심", "건너뛸까요"),
                 "recurring",
-                "6:lunch",
+                "4:lunch",
             ),
             (
                 "토요일 저녁은 매번 외식이야",
@@ -368,7 +379,7 @@ class HouseholdUpdateTests(unittest.IsolatedAsyncioTestCase):
                     if index == 1:
                         self.assertEqual(self.store.household_updates().inventory, {})
                         self.assertIsNone(
-                            self.store.household_updates().hold_reason(LUNCH)
+                            self.store.household_updates().hold_reason(RECURRING_LUNCH)
                         )
                         self.assertTrue(
                             self.store.answer_household_change(
@@ -377,13 +388,13 @@ class HouseholdUpdateTests(unittest.IsolatedAsyncioTestCase):
                         )
                         updates = self.store.household_updates()
                         self.assertEqual(
-                            updates.pantry(Pantry(confirmed=["미역국"])).confirmed, []
+                            updates.pantry(Pantry(confirmed=["양배추국"])).confirmed, []
                         )
                         self.assertEqual(
-                            updates.hold_reason(LUNCH),
+                            updates.hold_reason(RECURRING_LUNCH),
                             (
                                 "confirmed_recurring_meal",
-                                "가는 모임에서 주는 거라 집엔 없어",
+                                "지역 행사에서 주는 거라 집엔 없어",
                             ),
                         )
 

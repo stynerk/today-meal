@@ -502,7 +502,7 @@ class Store:
                     {
                         "proposal_id": proposal_id,
                         "items": payload["shopping_items"],
-                        "reason": "HJ 승인" if approved else "HJ가 담지 않기로 선택",
+                        "reason": "사용자 승인" if approved else "사용자가 담지 않기로 선택",
                     },
                 )
             elif action in PREFERENCE_ACTIONS:

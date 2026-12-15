@@ -1,143 +1,115 @@
 # 가족 식단 알리미
 
-서울 시간으로 월~금 당일 07:30에 아침 메뉴 하나, 17:30에 저녁 메뉴 하나를 제안합니다. 아침에는 조리 시간이 10분 이내인 메뉴만 제안합니다. 토·일에는 알림을 보내지 않습니다. LangChain Deep Agents가 재고와 가족 선호, 최근 메뉴 반응을 읽고 메뉴와 이유, 조리 시간과 순서, 있는 재료와 살 재료를 정합니다.
+**초등·미취학 자녀를 둔 맞벌이 부모에게, 묻기 전에 오늘의 메뉴 하나를 보내는 식단 비서입니다.**
 
-- **이대로 할게요**를 누르면 선택을 기록합니다. 필요한 재료가 있으면 장보기 목록에 담을지 따로 묻습니다.
-- **다른 메뉴**를 누르면 앞선 제안과 다른 메뉴 하나를 보냅니다.
-- **오늘은 안 해요**를 누르면 보류를 기록하고 해당 끼니에 추가 알림을 보내지 않습니다.
-- 메뉴에 제안할 내용이 있으면 Discord의 **답장**으로 글을 보냅니다. 수정한 메뉴 한 개와 다시 계산한 레시피·재료가 표시됩니다.
-- 계속 적용할 취향으로 판단하면 같은 제안 끝에 한 줄로 표시합니다. **기억하기**를 누르면 다음 제안에 반영하고, **이번만**을 누르면 지금 수정한 메뉴에만 반영합니다.
-- 지정한 Discord 채널에서 이미 정한 끼니, 반복 일정, 재고 변경을 글로 알려 주세요. 추가와 해제·빼기는 각각 **맞아요**를 눌러 확인하면 저장됩니다. **아니에요**를 누르면 거절을 기록합니다. 뜻이 불분명하면 일정이나 재고로 기억할 내용인지 한 번 물어봅니다.
-- 장보기 목록은 승인한 재료만 로컬에 저장합니다. 결제와 주문 기능은 없습니다.
+- 퇴근길마다 냉장고에 뭐가 있는지, 뭘 살지, 가족이 뭘 잘 먹는지 다시 생각해야 합니다.
+- 평일 서울 시간 **07:30 아침 · 17:30 저녁**에 있는 재료와 살 재료, 조리 순서를 담아 먼저 제안합니다. 아침 메뉴는 조리 10분 이내로 제한합니다.
+- 메뉴를 고른 뒤 필요한 재료만 승인해 장보기 목록에 담습니다. 글로 고친 취향은 **기억하기**를 눌러 다음 끼니에 반영할 수 있습니다. 이미 메뉴를 정한 끼니에는 제안하지 않습니다.
 
-## 홈페이지 체험
+## 1. 바로 해 보기
 
-저장소 루트에서 Python 3.11 이상으로 실행합니다.
+Python 3.11 이상과 macOS 또는 Linux 셸에서 저장소 루트로 이동합니다. **가입, API 키, Discord 연결 없이** 체험과 재생을 할 수 있습니다.
+
+**홈페이지 체험** — 설치 없이 아래 명령으로 실행합니다.
 
 ```sh
-python -m meal_alert.demo_web
+python3 -m meal_alert.demo_web
 ```
 
-브라우저에서 `http://127.0.0.1:8000/`을 열고 **오늘 저녁 제안 받아보기**를 누르면 17:30 제안을 체험할 수 있습니다. 샘플 제안의 메뉴 선택, 다른 메뉴, 건너뛰기, 장보기 승인, 글 수정과 취향 선택을 직접 눌러볼 수 있습니다. **왜 이 메뉴?**에는 화면에 쓰인 가상 재생 기록의 근거가 나옵니다.
+[로컬 홈페이지](http://127.0.0.1:8000/)에서 **오늘 저녁 제안 받아보기 → 왜 이 메뉴? → 이대로 할게요 → 담기**를 눌러 보세요. **왜 이 메뉴?**의 근거는 아래 실행 기록에서 가져옵니다. 끝나면 서버 터미널에서 Ctrl+C를 누릅니다.
 
-브라우저 체험은 가입과 API 키 없이 실행됩니다. 샘플 선택은 현재 페이지에만 유지됩니다. `--port 8001`처럼 포트를 지정할 수 있습니다.
-
-체험의 추가 기록인 대체 메뉴와 `이번만`을 다시 만들려면 아래 설치 절차를 마친 뒤 `python -m meal_alert.demo_data`를 실행합니다. 이 명령도 가상 입력을 재생합니다.
-
-## 1. 설치
-
-Python 3.11 이상에서 저장소를 실행합니다.
+**실행 기록 재현** — 저장소 루트에서 다음 두 줄을 실행합니다. 최초 의존성 다운로드에는 인터넷이 필요합니다.
 
 ```sh
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install -r requirements.txt
+python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt
+trace_dir="$(mktemp -d)" && .venv/bin/python -m meal_alert export-traces --output-dir "$trace_dir" && diff -r docs/reference/replay-traces "$trace_dir"
 ```
 
-## 2. Discord 준비
+재생 성공 메시지 뒤에 `diff` 출력이 없으면 7건의 Markdown·JSON 파일 14개가 모두 일치합니다. 원본 기록은 그대로 유지됩니다.
 
-1. HJ가 [Discord 개발자 포털](https://discord.com/developers/applications)에서 전용 앱을 만듭니다. **Installation**에서 **Guild Install**을 사용해 봇을 서버에 추가합니다. [Discord 봇 설정 가이드](https://docs.discord.com/developers/quick-start/getting-started)
-2. HJ 전용 텍스트 채널에서 봇에 **채널 보기**와 **메시지 보내기** 권한을 줍니다. `@everyone`의 채널 보기는 끕니다.
-3. Discord의 **사용자 설정 → 고급 → 개발자 모드**를 켭니다. 알림 채널의 ID와 HJ 사용자 ID를 복사합니다.
-4. 실행 호스트에서 `DISCORD_BOT_TOKEN`, `DISCORD_CHANNEL_ID`, `DISCORD_OWNER_ID`를 설정합니다. OpenAI 모델을 쓸 경우 호스트에만 `OPENAI_API_KEY`를 설정합니다. 사용량에 따라 모델 요금이 발생합니다.
-5. 실제 재고·가족 정보와 상태 DB는 Git 저장소 밖의 HJ 전용 디렉터리에 둡니다. 운영 환경에서 LangSmith 추적은 끄고, 판단 기록은 로컬에 둡니다.
-6. 전용 앱의 **Bot → Privileged Gateway Intents → Message Content Intent**를 켠 뒤 저장합니다. 그래야 봇이 제안에 달린 일반 글 답장의 내용을 받을 수 있습니다. [Discord 공식 안내](https://docs.discord.com/developers/events/gateway#message-content-intent)
+측정 환경은 macOS와 Python 3.15.2입니다. 새 가상환경 설치(패키지 캐시 없이) 14초, Chrome 체험(자동 클릭) 7초, 기록 재생·비교 7초가 걸렸습니다. Python 설치와 저장소를 내려받는 시간은 제외했습니다. 다운로드 속도와 기기에 따라 달라집니다.
 
-토큰과 모델 키는 호스트의 비밀 관리 기능에서 주입합니다. GitHub와 Discord에는 올리지 않습니다. 같은 상태 DB를 사용하는 봇 프로세스는 한 개만 실행합니다.
+## 2. Deep Agents가 하는 일
 
-## 3. 평일 07:30·17:30 이벤트 재생
-
-저장소 밖의 임시 경로에서 실행합니다. 실제 Deep Agents 그래프와 읽기 도구를 실행하며, 모델 응답은 가상 데이터로 재생합니다. Discord와 모델 제공자에 연결하지 않습니다. 시나리오별로 빈 디렉터리를 사용하면 같은 시각을 독립적으로 확인할 수 있습니다.
-
-```sh
-replay_dir="$(mktemp -d)"
-python -m meal_alert replay --at 2026-12-14T17:30:00+09:00 --scenario approve --data-dir "$replay_dir"
-python -m meal_alert shopping --replay --data-dir "$replay_dir"
-python -m meal_alert history --replay --data-dir "$replay_dir"
-
-python -m meal_alert replay --at 2026-12-14T17:30:00+09:00 --scenario decline --data-dir "$(mktemp -d)"
-python -m meal_alert replay --at 2026-12-14T17:30:00+09:00 --scenario skip --data-dir "$(mktemp -d)"
-python -m meal_alert replay --at 2026-12-14T17:30:00+09:00 --scenario alternate --data-dir "$(mktemp -d)"
-python -m meal_alert replay --at 2026-12-15T07:30:00+09:00 --scenario no-shopping --data-dir "$(mktemp -d)"
+```mermaid
+flowchart TD
+    A["평일 끼니 이벤트"] --> B{"이미 정한 끼니인가?"}
+    B -->|예| C["이유를 기록하고 침묵"]
+    B -->|아니요| D["Deep Agents 그래프"]
+    D --> E["read_household · 재고, 취향, 최근 반응"]
+    E --> D
+    D --> F["앱에서 구조화된 메뉴 검증"]
+    F -->|실패| G["이유를 기록하고 보류"]
+    F -->|통과| H["메뉴와 장보기·취향 후보"]
+    H -->|승인| I["앱에서 SQLite에 목록·취향 저장"]
+    H -->|거절 또는 건너뛰기| J["응답만 기록"]
 ```
 
-가상 글 답장과 취향 반영까지 재생하려면 다음을 실행합니다. 각 재생은 수정 제안과 이후 끼니의 제안을 출력합니다.
+- `create_deep_agent`로 그래프를 구성합니다. 읽기 도구 `read_household`가 재고, 취향, 최근 메뉴 반응과 제외한 메뉴를 제공합니다. 메뉴 수정은 글 답장과 기존 제안도 참고합니다.
+- 구조화한 응답은 메뉴, 이유, 조리 시간, 순서, 재료를 담습니다. 앱은 읽기 도구 호출을 확인하고 필수 필드, 중복, 아침 10분 제한을 검증합니다.
+- 앱이 Discord 응답을 확인하고 장보기, 장기 취향, 글로 요청한 일정·재고 변경을 로컬에 저장합니다. 각 변경에는 해당 사용자의 별도 승인이 필요합니다.
 
-```sh
-correction_dir="$(mktemp -d)"
-python -m meal_alert replay --at 2026-12-14T17:30:00+09:00 --scenario correction-remember --data-dir "$correction_dir"
-python -m meal_alert history --replay --data-dir "$correction_dir"
-python -m meal_alert replay --at 2026-12-14T17:30:00+09:00 --scenario correction-once --data-dir "$(mktemp -d)"
-python -m meal_alert replay --at 2026-12-14T17:30:00+09:00 --scenario correction-one-off --data-dir "$(mktemp -d)"
-```
+## 3. 실행 기록
 
-이미 정한 끼니, 반복 일정, 재고 변경과 외식 음식이 집 재고로 들어가지 않는 사례를 함께 재생합니다.
+가상 입력과 모의 모델 응답으로 실제 Deep Agents 그래프와 읽기 도구를 실행합니다. Discord 발송은 모의로 처리합니다. 각 기록에는 이벤트, 읽은 근거, 도구 호출, 행동 또는 보류 사유가 들어 있습니다.
 
-```sh
-updates_dir="$(mktemp -d)"
-python -m meal_alert replay --at 2026-12-14T17:30:00+09:00 --scenario household-updates --data-dir "$updates_dir"
-python -m meal_alert history --replay --data-dir "$updates_dir"
-```
-
-## 4. 제출용 실행 기록
-
-각 Markdown의 첫 문장은 입력과 결과를 요약합니다. 아래에서 판단의 흐름을 읽거나 같은 기록을 JSON으로 확인할 수 있습니다.
-
-| 사례 | Markdown | JSON |
+| 사례 | 한 줄 결과 | 기록 |
 |---|---|---|
-| 저녁 메뉴 제안과 선택 | [읽기](docs/reference/replay-traces/01-action.md) | [데이터](docs/reference/replay-traces/01-action.json) |
-| 장보기 승인 | [읽기](docs/reference/replay-traces/02-shopping-approved.md) | [데이터](docs/reference/replay-traces/02-shopping-approved.json) |
-| 장보기 거절 | [읽기](docs/reference/replay-traces/03-shopping-declined.md) | [데이터](docs/reference/replay-traces/03-shopping-declined.json) |
-| 오늘은 안 해요 | [읽기](docs/reference/replay-traces/04-deferred.md) | [데이터](docs/reference/replay-traces/04-deferred.json) |
-| 이미 정한 끼니의 침묵 | [읽기](docs/reference/replay-traces/05-silence.md) | [데이터](docs/reference/replay-traces/05-silence.json) |
-| 글 답장으로 취향 확인과 다음 끼니 반영 | [읽기](docs/reference/replay-traces/06-preference.md) | [데이터](docs/reference/replay-traces/06-preference.json) |
-| 글로 확인한 일정에 따른 침묵 | [읽기](docs/reference/replay-traces/07-text-planned-silence.md) | [데이터](docs/reference/replay-traces/07-text-planned-silence.json) |
+| 행동 | 재고로 감자 수프를 제안했고 사용자가 메뉴를 확정했습니다. | [Markdown](docs/reference/replay-traces/01-action.md) · [JSON](docs/reference/replay-traces/01-action.json) |
+| 장보기 승인 | 사용자 승인 뒤 우유를 장보기 목록에 추가했습니다. | [Markdown](docs/reference/replay-traces/02-shopping-approved.md) · [JSON](docs/reference/replay-traces/02-shopping-approved.json) |
+| 장보기 거절 | 필요한 우유를 알려 주고, 거절을 받아 목록을 유지했습니다. | [Markdown](docs/reference/replay-traces/03-shopping-declined.md) · [JSON](docs/reference/replay-traces/03-shopping-declined.json) |
+| 보류 | **오늘은 안 해요** 응답 뒤 추가 알림을 보내지 않았습니다. | [Markdown](docs/reference/replay-traces/04-deferred.md) · [JSON](docs/reference/replay-traces/04-deferred.json) |
+| 일정에 따른 침묵 | 버섯죽으로 이미 정한 끼니에는 모델 호출과 발송이 없었습니다. | [Markdown](docs/reference/replay-traces/05-silence.md) · [JSON](docs/reference/replay-traces/05-silence.json) |
+| 취향 반영 | 글 답장을 수용하고 **기억하기** 승인 뒤 다음 아침에는 브로콜리를 별도 접시에 냈습니다. | [Markdown](docs/reference/replay-traces/06-preference.md) · [JSON](docs/reference/replay-traces/06-preference.json) |
+| 글로 정한 끼니의 침묵 | 먼저 글로 알려 준 일정을 확인했고, 저녁 시각에는 메뉴 제안을 보내지 않았습니다. | [Markdown](docs/reference/replay-traces/07-text-planned-silence.md) · [JSON](docs/reference/replay-traces/07-text-planned-silence.json) |
 
-1절 설치 후 저장소 루트에서 다음 명령으로 Markdown·JSON 기록 14개를 다시 만듭니다.
+## 4. 기존 자산과 새로 만든 범위
 
-```sh
-python -m meal_alert export-traces
-```
+- **기존 자산** — LangChain Deep Agents와 LangChain의 구조화 응답, Pydantic 검증, Discord API와 `discord.py`, OpenAI 모델 연결 라이브러리, Python과 SQLite를 사용했습니다. 홈페이지는 Python 표준 라이브러리와 HTML·CSS·JavaScript로 동작합니다.
+- **대회 기간에 새로 만든 것** — 평일 끼니 이벤트, 재고·취향 읽기 도구, 메뉴 검증과 장보기 계산, Discord 확인 흐름, 취향·일정·재고 저장, 판단 기록, 가상 데이터와 재생 도구, 키 없는 홈페이지 체험을 구현했습니다.
 
-기록은 저장소에 포함된 가상 입력과 사례별 임시 DB로 생성합니다. 메뉴를 판단하는 사례는 Deep Agents 그래프와 로컬 읽기 도구를 실행하며 모델 응답과 Discord 발송은 모의로 처리합니다. 외부 서비스 키 없이 재생할 수 있습니다. 자료에는 재생한 이벤트 시각과 발생 순서가 들어갑니다. 출력을 따로 저장하려면 `--output-dir PATH`를 지정합니다.
+## 5. 알려진 한계
 
-## 5. 실전 시작
+- 제출용 기록의 모델 응답과 Discord 발송은 모의 재생입니다. 실제 모델의 정확도나 운영 성능은 이 기록으로 측정하지 않았습니다.
+- 사진에서 재고를 자동 인식하는 기능은 없습니다. 사용자가 기록한 재고를 읽습니다.
+- 글로 받은 일정·재고 변경은 정해진 문장 규칙으로 해석합니다. 낯선 표현이나 한 문장에 여러 변경을 담은 경우는 놓칠 수 있어 다시 묻습니다.
+- 실사용 평가는 한 가족을 기준으로 진행했습니다.
+- 아침 조리 시간은 모델 추정치입니다. 10분을 넘긴 후보는 보내지 않습니다.
+- 장보기 목록은 로컬에 저장합니다. 주문이나 결제 기능은 없습니다.
 
-저장소 밖의 비공개 디렉터리에 `household.json`을 둡니다. 아래는 가상 입력입니다. 확실한 재고와 사진으로만 추정한 재고를 따로 적습니다. 유통기한이나 사용 가능 여부는 실제 재고를 확인해서 입력합니다.
+## 6. 운영 설정
 
-```json
-{
-  "pantry": {
-    "confirmed": ["감자", "당근"],
-    "uncertain": ["치즈"],
-    "freezer": []
-  },
-  "preferences": ["맵지 않은 메뉴 선호"],
-  "upcoming_needs": [{"name": "양파", "needed_on": "2026-12-15"}],
-  "skip_meals": []
-}
-```
+실전 알림을 사용할 때는 [Discord 개발자 포털](https://discord.com/developers/applications)에서 봇을 만들고 비공개 텍스트 채널에 **채널 보기**와 **메시지 보내기** 권한을 부여합니다.
 
-`upcoming_needs`에는 이미 예정된 식사에 필요한 재료와 날짜를 적습니다. 이미 정한 끼니를 건너뛰려면 `skip_meals`에 날짜, `meal`(`dinner` 또는 `breakfast`), `reason`을 넣습니다. 아침은 **먹는 날**의 날짜를 적습니다. 두 목록은 생략할 수 있습니다.
+1. **Bot → Privileged Gateway Intents → Message Content Intent**를 켭니다. [Discord 안내](https://docs.discord.com/developers/events/gateway#message-content-intent)
+2. Discord의 **사용자 설정 → 고급 → 개발자 모드**를 켜고 알림 채널 ID와 알림을 승인할 사용자 ID를 확인합니다.
+3. 실행 호스트에 `DISCORD_BOT_TOKEN`, `DISCORD_CHANNEL_ID`, `DISCORD_OWNER_ID`, 모델 키를 설정합니다. 아래 OpenAI 예는 `OPENAI_API_KEY`가 필요하며 실제 호출에 제공자 요금이 발생할 수 있습니다. 키는 호스트의 비밀 관리 기능으로 주입합니다.
+4. 저장소 밖의 비공개 디렉터리에 `household.json`과 운영 DB를 둡니다. [가상 재고 예제](examples/household.json)를 참고해 본인의 데이터를 채우고 해당 디렉터리의 절대 경로를 `MEAL_DATA_DIR`로 지정합니다. `upcoming_needs`와 `skip_meals`는 생략할 수 있고, 이미 정한 아침의 날짜는 먹는 날 기준입니다.
 
-실전 Discord에서는 `오늘 저녁은 카레로 정했어요`, `매주 월요일 저녁에 외식해요`, `지금은 주먹밥 키트 있다`처럼 한 건씩 보낼 수 있습니다. 해제는 `매주 월요일 저녁 반복 일정을 해제해 주세요`, 재고 빼기는 `주먹밥 키트를 다 먹었어요`처럼 적습니다. 확인을 누른 뒤에는 별도 로컬 기록으로 반영되므로 원본 `household.json`은 그대로 둘 수 있습니다.
-
-`미역국은 매주 일요일 점심에 가는 모임에서 주는 거라 집엔 없어`라고 적으면 반복 일정과 미역국의 집 재고 제외를 함께 확인합니다. 주말에는 저장된 일정과 관계없이 알림을 보내지 않습니다. `일요일 점심은 매주 밖에서 먹어`처럼 요일을 먼저 적어도 됩니다.
+1절에서 의존성을 설치한 뒤 다음 명령을 실행합니다.
 
 ```sh
 export MEAL_MODEL='openai:gpt-5-mini'
-python -m meal_alert check --data-dir "$MEAL_DATA_DIR"
-python -m meal_alert run --data-dir "$MEAL_DATA_DIR"
+.venv/bin/python -m meal_alert check --data-dir "$MEAL_DATA_DIR"
+.venv/bin/python -m meal_alert run --data-dir "$MEAL_DATA_DIR"
 ```
 
-`MEAL_DATA_DIR`에는 위에서 만든 디렉터리의 절대 경로를 지정합니다. `check`는 로컬 설정만 확인합니다. 평일 07:30 또는 17:30에 자동 제안을 받으려면 그 시각 전에 `run`을 시작하고 실행 호스트와 프로세스를 유지합니다. 실제 판단에는 제공자 모델이 필요하고, 재고와 식단 관련 선호가 모델 입력에 포함됩니다.
+- `check`는 로컬 설정을 확인합니다. 실전 알림을 받으려면 예정 시각에 봇이 연결돼 있어야 합니다. 같은 DB에 연결하는 봇은 한 개만 실행합니다.
+- 알림 채널에서 `오늘 저녁은 카레로 정했어요`, `매주 월요일 저녁에 외식해요`, `주먹밥 키트 있어요`처럼 한 건씩 알려 줄 수 있습니다. 반복 일정 해제와 재고 빼기도 확인 뒤에 반영합니다.
+- `history`로 로컬 판단 근거를, `shopping`으로 승인 목록을 확인합니다. 재생에 사용한 DB를 보려면 `--replay`를 붙입니다.
 
-시각에 봇이 연결되어 있어야 이벤트를 처리합니다. 발송 결과가 불확실하면 중복 알림을 피하기 위해 보류 사유를 기록합니다.
-
-`history`에서 시간 이벤트, 읽은 자료와 도구, 글 답장, 메뉴를 고친 이유, 취향과 장보기 승인 결과를 확인할 수 있습니다. 승인 목록은 `shopping`으로 조회합니다. 가상 재생은 별도 DB를 쓰며, 조회할 때 `--replay`를 붙입니다. 제출용 증거에는 재생으로 만든 가상 기록을 사용합니다.
-
-## 6. 테스트
+## 7. 개별 재생과 테스트
 
 ```sh
-python -m unittest discover -s tests -v
+replay_dir="$(mktemp -d)"
+.venv/bin/python -m meal_alert replay --at 2026-12-14T17:30:00+09:00 --scenario approve --data-dir "$replay_dir"
+.venv/bin/python -m meal_alert history --replay --data-dir "$replay_dir"
+.venv/bin/python -m meal_alert shopping --replay --data-dir "$replay_dir"
+.venv/bin/python -m unittest discover -s tests
+```
+
+다른 시나리오와 명령 옵션은 `.venv/bin/python -m meal_alert replay --help`에서 확인할 수 있습니다. 홈페이지의 대체 메뉴와 **이번만** 기록은 다음 명령으로 다시 만듭니다.
+
+```sh
+.venv/bin/python -m meal_alert.demo_data
 ```
