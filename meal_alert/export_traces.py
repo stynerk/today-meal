@@ -80,7 +80,7 @@ CASES = (
     Case(
         "06-preference",
         "correction-remember",
-        "가상 사용자의 글 답장으로 저녁 메뉴를 수정하고 ‘기억하기’ 승인을 받아, 다음 아침에는 브로콜리를 별도 접시에 담도록 제안했습니다.",
+        "글 답장과 ‘기억하기’ 승인으로 확인한 취향을 반영해, 22시에 브로콜리를 별도 접시에 담는 다음 날 아침 메뉴를 제안했습니다.",
         ("text_reply_received", "menu_revised", "preference_remembered"),
         ("menu", "menu", "menu"),
     ),

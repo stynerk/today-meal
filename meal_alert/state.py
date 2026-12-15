@@ -17,6 +17,8 @@ Action = Literal[
 MEAL_ACTIONS = frozenset(("accept", "alternate", "skip"))
 SHOP_ACTIONS = frozenset(("approve", "decline"))
 PREFERENCE_ACTIONS = frozenset(("remember", "once"))
+BREAKFAST_REMINDER = "breakfast_reminder"
+REMINDER_HELD = "아침 제안이 건너뛰어졌거나 다른 제안으로 바뀌었어요."
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS slots (
@@ -127,6 +129,62 @@ class Store:
                     },
                 )
             return result.rowcount == 1
+
+    def queue_breakfast_reminder(
+        self, when: datetime, *, mode: str, unavailable: str | None = None
+    ) -> bool:
+        expected = MealEvent.breakfast_for(when.date())
+        key = f"{expected.key}-reminder"
+        with self.transaction(write=True) as db:
+            claimed = db.execute("INSERT OR IGNORE INTO slots VALUES (?)", (key,))
+            if not claimed.rowcount:
+                return False
+            self._log(
+                db,
+                key,
+                "breakfast_reminder_received",
+                {
+                    "scheduled_at": when.isoformat(),
+                    "proposal_slot": expected.key,
+                    "mode": mode,
+                },
+            )
+            row = db.execute(
+                """
+                SELECT p.id, p.state, p.payload, o.state AS delivery_state
+                FROM proposals p JOIN outbox o ON o.proposal_id = p.id AND o.kind = 'menu'
+                WHERE p.slot = ? ORDER BY p.id DESC LIMIT 1
+                """,
+                (expected.key,),
+            ).fetchone()
+            reason = unavailable
+            if reason is None:
+                if (
+                    row is None
+                    or row["delivery_state"] != "sent"
+                    or MealEvent.model_validate(json.loads(row["payload"])["event"])
+                    != expected
+                ):
+                    reason = "전날 22:00에 보낸 아침 제안이 없어요."
+                elif row["state"] == "skipped":
+                    reason = "전날 아침 제안에서 건너뛰기를 골랐어요."
+                elif row["state"] not in ("offered", "accepted"):
+                    reason = REMINDER_HELD
+            if reason is not None:
+                self._log(
+                    db, key, "held", {"reason": reason, "kind": BREAKFAST_REMINDER}
+                )
+                return False
+            assert row is not None
+            self._queue(db, row["id"], BREAKFAST_REMINDER)
+            return True
+
+    def proposal_state(self, proposal_id: int) -> str | None:
+        with self.transaction() as db:
+            row = db.execute(
+                "SELECT state FROM proposals WHERE id = ?", (proposal_id,)
+            ).fetchone()
+        return row["state"] if row is not None else None
 
     def previous(self, key: str) -> tuple[list[dict[str, str]], list[str], set[str]]:
         with self.transaction() as db:
@@ -316,7 +374,8 @@ class Store:
             row = db.execute(
                 """
                 SELECT p.id, p.payload FROM outbox o JOIN proposals p ON p.id = o.proposal_id
-                WHERE o.message_id = ? AND o.kind = 'menu' AND o.state = 'sent'
+                WHERE o.message_id = ? AND o.kind IN ('menu', 'breakfast_reminder')
+                AND o.state = 'sent'
                 AND p.state = 'offered'
             """,
                 (reference_id,),
@@ -413,7 +472,8 @@ class Store:
                 SELECT p.*, c.summary FROM proposals p
                 JOIN outbox o ON o.proposal_id = p.id
                 JOIN preference_choices c ON c.proposal_id = p.id
-                WHERE p.id = ? AND o.message_id = ? AND o.kind = 'menu' AND o.state = 'sent'
+                WHERE p.id = ? AND o.message_id = ?
+                AND o.kind IN ('menu', 'breakfast_reminder') AND o.state = 'sent'
                 AND p.state IN ('offered', 'accepted', 'skipped') AND c.decision IS NULL
             """,
                 (proposal_id, message_id),
@@ -422,13 +482,14 @@ class Store:
         return db.execute(
             """
             SELECT p.* FROM proposals p JOIN outbox o ON o.proposal_id = p.id
-            WHERE p.id = ? AND o.message_id = ? AND o.kind = ? AND o.state = 'sent'
+            WHERE p.id = ? AND o.message_id = ? AND o.kind IN (?, ?) AND o.state = 'sent'
             AND p.state = ? AND p.shopping = ?
         """,
             (
                 proposal_id,
                 message_id,
                 "shopping" if shopping else "menu",
+                "shopping" if shopping else BREAKFAST_REMINDER,
                 "accepted" if shopping else "offered",
                 "asked" if shopping else "none",
             ),
@@ -502,7 +563,9 @@ class Store:
                     {
                         "proposal_id": proposal_id,
                         "items": payload["shopping_items"],
-                        "reason": "사용자 승인" if approved else "사용자가 담지 않기로 선택",
+                        "reason": "사용자 승인"
+                        if approved
+                        else "사용자가 담지 않기로 선택",
                     },
                 )
             elif action in PREFERENCE_ACTIONS:
@@ -525,7 +588,14 @@ class Store:
     def take_delivery(self) -> dict[str, Any] | None:
         with self.transaction(write=True) as db:
             row = db.execute("""
-                SELECT o.*, p.slot, p.payload FROM outbox o
+                SELECT o.*, p.slot, p.payload, p.state AS proposal_state,
+                    EXISTS (
+                        SELECT 1 FROM proposals previous
+                        JOIN outbox original ON original.proposal_id = previous.id
+                        WHERE previous.slot = p.slot AND previous.id < p.id
+                        AND original.kind = 'menu' AND original.state = 'sent'
+                    ) AS follows_sent_menu
+                FROM outbox o
                 JOIN proposals p on p.id = o.proposal_id
                 WHERE o.state = 'pending' ORDER BY o.id LIMIT 1
             """).fetchone()
@@ -535,16 +605,25 @@ class Store:
                 "UPDATE outbox SET state = 'sending', attempted_at = ? WHERE id = ?",
                 (datetime.now(UTC).isoformat(), row["id"]),
             )
+            key = (
+                f"{row['slot']}-reminder"
+                if row["kind"] == BREAKFAST_REMINDER
+                else row["slot"]
+            )
             self._log(
                 db,
-                row["slot"],
+                key,
                 "delivery_started",
                 {
                     "kind": row["kind"],
                     "proposal_id": row["proposal_id"],
                 },
             )
-            return {**dict(row), "payload": json.loads(row["payload"])}
+            return {
+                **dict(row),
+                "event_key": key,
+                "payload": json.loads(row["payload"]),
+            }
 
     def finish_delivery(
         self, delivery: dict[str, Any], message_id: int | None, error: str | None = None
@@ -586,7 +665,7 @@ class Store:
             if result.rowcount:
                 self._log(
                     db,
-                    delivery["slot"],
+                    delivery["event_key"],
                     "delivered" if message_id is not None else "held",
                     {
                         "kind": delivery["kind"],
@@ -636,7 +715,9 @@ class Store:
                 ).fetchone()
                 self._log(
                     db,
-                    proposal["slot"],
+                    f"{proposal['slot']}-reminder"
+                    if row["kind"] == BREAKFAST_REMINDER
+                    else proposal["slot"],
                     "held",
                     {
                         "kind": row["kind"],

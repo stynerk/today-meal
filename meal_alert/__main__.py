@@ -11,13 +11,15 @@ import discord
 from langchain.chat_models import init_chat_model
 
 from .discord_bot import MealBot
-from .domain import Household, MealEvent
+from .domain import Household, MealEvent, breakfast_reminder_at
 from .export_traces import CASES, DEFAULT_OUTPUT, ExportError, export_traces
 from .replay import (
     CORRECTION_SAMPLE,
     CORRECTION_SCENARIOS,
+    REMINDER_SCENARIOS,
     SAMPLE,
     SCENARIOS,
+    run_reminder_replay,
     run_replay,
 )
 from .replay_household import HOUSEHOLD_SCENARIO, run_household_replay
@@ -102,10 +104,18 @@ async def replay(
     scenario: str,
     data_dir: Path,
 ) -> int:
+    if scenario in REMINDER_SCENARIOS:
+        reminder_at = breakfast_reminder_at(when)
+        if reminder_at is None:
+            raise ConfigurationError(
+                "아침 리마인드 재생 시각은 한국 시간 07:30이어야 합니다."
+            )
+        store = Store(external_path(data_dir / "replay.sqlite3"))
+        return await run_reminder_replay(reminder_at, scenario, store, emit=print)
     event = MealEvent.matching(when)
     if event is None:
         raise ConfigurationError(
-            "재생 시각은 한국 시간 평일 07:30 또는 17:30이어야 합니다."
+            "제안 재생 시각은 한국 시간 17:30 또는 22:00이어야 합니다."
         )
     path = external_path(data_dir / "replay.sqlite3")
     store = Store(path)
@@ -141,7 +151,7 @@ def parse_args() -> argparse.Namespace:
             options.add_argument("--at", type=datetime.fromisoformat, required=True)
             options.add_argument(
                 "--scenario",
-                choices=(*SCENARIOS, HOUSEHOLD_SCENARIO),
+                choices=(*SCENARIOS, HOUSEHOLD_SCENARIO, *REMINDER_SCENARIOS),
                 default="approve",
             )
         if command in ("history", "shopping"):

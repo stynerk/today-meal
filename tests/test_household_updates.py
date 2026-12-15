@@ -184,7 +184,7 @@ class HouseholdUpdateTests(unittest.IsolatedAsyncioTestCase):
             )
         self.service.store = Store(self.path)
         for when, reason in (
-            ("2026-12-14T07:30:00+09:00", "confirmed_planned_meal"),
+            ("2026-12-13T22:00:00+09:00", "confirmed_planned_meal"),
             ("2026-12-14T17:30:00+09:00", "confirmed_recurring_meal"),
             ("2026-12-21T17:30:00+09:00", "confirmed_recurring_meal"),
         ):

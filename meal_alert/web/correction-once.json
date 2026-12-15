@@ -271,7 +271,7 @@
       "action": "event_received",
       "details": {
         "input": {
-          "scheduled_at": "2026-12-15T07:30:00+09:00",
+          "scheduled_at": "2026-12-14T22:00:00+09:00",
           "meal": "breakfast",
           "meal_date": "2026-12-15"
         },
@@ -340,7 +340,7 @@
             "브로콜리"
           ],
           "event": {
-            "scheduled_at": "2026-12-15T07:30:00+09:00",
+            "scheduled_at": "2026-12-14T22:00:00+09:00",
             "meal": "breakfast",
             "meal_date": "2026-12-15"
           },

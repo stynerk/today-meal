@@ -101,6 +101,15 @@ def format_shopping(payload: dict[str, Any]) -> str:
     return f"**장보기 목록에 담을까요?**\n{items}"
 
 
+def format_breakfast_reminder(payload: dict[str, Any], *, confirmed: bool) -> str:
+    if not confirmed:
+        return "**어젯밤 아침 제안을 다시 보여 드려요.**\n" + format_proposal(payload)
+    recipe = "\n".join(
+        f"{index}. {step}" for index, step in enumerate(payload["steps"], start=1)
+    )
+    return f"**아침 리마인드 · {payload['menu']}**\n{recipe}"
+
+
 class MealService:
     def __init__(
         self, store: Store, household_path: Path, model: ModelFactory, *, mode: str

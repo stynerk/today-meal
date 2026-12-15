@@ -67,14 +67,13 @@ class CommandLineTests(unittest.TestCase):
         for when in (
             "2026-12-14T10:00:00+09:00",
             "2026-12-14T17:00:00+09:00",
-            "2026-12-14T22:00:00+09:00",
             "2026-12-19T07:30:00+09:00",
-            "2026-12-20T17:30:00+09:00",
+            "2026-12-20T22:30:00+09:00",
         ):
             with self.subTest(when=when):
                 status, text = self.invoke("replay", "--at", when)
                 self.assertEqual(status, 1, text)
-                self.assertIn("평일 07:30 또는 17:30", text)
+                self.assertIn("17:30 또는 22:00", text)
                 self.assertFalse((self.data / "replay.sqlite3").exists())
 
     def test_breakfast_no_shopping_and_timezone_required(self) -> None:
@@ -85,17 +84,18 @@ class CommandLineTests(unittest.TestCase):
         status, text = self.invoke(
             "replay",
             "--at",
-            "2026-12-15T07:30:00+09:00",
+            "2026-12-14T22:00:00+09:00",
             "--scenario",
             "no-shopping",
         )
         self.assertEqual(status, 0, text)
         self.assertIn("12월 15일 아침", text)
         self.assertIn("약 10분", text)
+        self.assertIn("내일은 안 해요", text)
         self.assertIn("오늘은 안 사도 돼요", text)
         self.assertNotIn("장보기 목록에 담을까요?", text)
 
-    def test_friday_replay_retains_preference_for_monday_breakfast(self) -> None:
+    def test_friday_replay_retains_preference_for_saturday_breakfast(self) -> None:
         status, text = self.invoke(
             "replay",
             "--at",
@@ -104,7 +104,7 @@ class CommandLineTests(unittest.TestCase):
             "correction-remember",
         )
         self.assertEqual(status, 0, text)
-        self.assertIn("12월 21일 아침 · 두부 양파 덮밥과 데친 브로콜리", text)
+        self.assertIn("12월 19일 아침 · 두부 양파 덮밥과 데친 브로콜리", text)
         status, history = self.invoke("history", "--replay")
         self.assertEqual(status, 0, history)
         events = [
@@ -114,8 +114,58 @@ class CommandLineTests(unittest.TestCase):
         ]
         self.assertEqual(
             [event["scheduled_at"] for event in events],
-            ["2026-12-18T17:30:00+09:00", "2026-12-21T07:30:00+09:00"],
+            ["2026-12-18T17:30:00+09:00", "2026-12-18T22:00:00+09:00"],
         )
+
+    def test_weekend_proposals_use_eating_date(self) -> None:
+        for when, label in (
+            ("2026-12-18T22:00:00+09:00", "12월 19일 아침"),
+            ("2026-12-19T17:30:00+09:00", "12월 19일 저녁"),
+            ("2026-12-20T22:00:00+09:00", "12월 21일 아침"),
+        ):
+            with self.subTest(when=when):
+                status, text = self.invoke(
+                    "replay", "--at", when, "--scenario", "no-shopping"
+                )
+                self.assertEqual(status, 0, text)
+                self.assertIn(label, text)
+
+    def test_weekend_reminder_replays_all_three_answer_states(self) -> None:
+        directory = self.data
+        for scenario, label in (
+            ("reminder-accepted", "**아침 리마인드"),
+            ("reminder-unanswered", "오늘은 안 해요"),
+            ("reminder-skipped", "아침 리마인드 발송 0건"),
+        ):
+            with self.subTest(scenario=scenario):
+                self.data = directory / scenario
+                status, text = self.invoke(
+                    "replay",
+                    "--at",
+                    "2026-12-19T07:30:00+09:00",
+                    "--scenario",
+                    scenario,
+                )
+                self.assertEqual(status, 0, text)
+                self.assertIn(label, text)
+                status, history = self.invoke("history", "--replay")
+                self.assertEqual(status, 0, history)
+                rows = [json.loads(line) for line in history.splitlines()]
+                reminder = [
+                    row
+                    for row in rows
+                    if row["event_key"] == "2026-12-19:breakfast-reminder"
+                ]
+                self.assertEqual(
+                    [row["action"] for row in reminder],
+                    ["breakfast_reminder_received", "held"]
+                    if scenario == "reminder-skipped"
+                    else [
+                        "breakfast_reminder_received",
+                        "delivery_started",
+                        "delivered",
+                    ],
+                )
 
     def test_local_check_requires_valid_input_and_complete_settings(self) -> None:
         status, text = self.invoke("check")
@@ -130,7 +180,10 @@ class CommandLineTests(unittest.TestCase):
             {**ENVIRONMENT, "DISCORD_OWNER_ID": "-1"},
         ]
         for config in incomplete_settings:
-            with self.subTest(settings=set(config)), patch.dict(os.environ, config, clear=True):
+            with (
+                self.subTest(settings=set(config)),
+                patch.dict(os.environ, config, clear=True),
+            ):
                 status, text = self.invoke("check")
                 self.assertEqual(status, 1, text)
                 self.assertNotIn(ENVIRONMENT["DISCORD_BOT_TOKEN"], text)
@@ -157,11 +210,17 @@ class CommandLineTests(unittest.TestCase):
             status, text = self.invoke("run")
             self.assertEqual(status, 0, text)
             self.assertTrue((self.data / "meal-alert.sqlite3").exists())
-            model.assert_called_once_with(ENVIRONMENT["MEAL_MODEL"], timeout=25, max_retries=1)
+            model.assert_called_once_with(
+                ENVIRONMENT["MEAL_MODEL"], timeout=25, max_retries=1
+            )
             self.assertEqual(bot.call_args.args[1:], (123, 456))
-            bot.return_value.run.assert_called_once_with(ENVIRONMENT["DISCORD_BOT_TOKEN"], log_handler=None)
+            bot.return_value.run.assert_called_once_with(
+                ENVIRONMENT["DISCORD_BOT_TOKEN"], log_handler=None
+            )
 
-            bot.return_value.run.side_effect = discord.LoginFailure(ENVIRONMENT["DISCORD_BOT_TOKEN"])
+            bot.return_value.run.side_effect = discord.LoginFailure(
+                ENVIRONMENT["DISCORD_BOT_TOKEN"]
+            )
             status, text = self.invoke("run")
             self.assertEqual(status, 1, text)
             self.assertIn("인증에 실패", text)
