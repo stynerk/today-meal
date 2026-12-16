@@ -1,5 +1,6 @@
 """Replay board writes, human updates, and notification decisions locally."""
 
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -7,6 +8,7 @@ from uuid import NAMESPACE_OID, uuid5
 
 from .domain import KST, MealEvent
 from .notion_board import BoardComment, BoardRow, NotionBoardError
+from .recipe_links import recipe_url
 from .service import MealService
 from .state import Store
 from .weekly_plan import WeeklyPlan, replay_weekly_model
@@ -22,7 +24,11 @@ class ReplayBoard:
         self.unavailable = False
 
     def sync_plan(
-        self, plan: WeeklyPlan, *, previous: WeeklyPlan | None = None
+        self,
+        plan: WeeklyPlan,
+        *,
+        previous: WeeklyPlan | None = None,
+        shopping: Mapping[str, str] | None = None,
     ) -> None:
         for meal in plan.meals:
             proposal = meal.proposal
@@ -39,6 +45,8 @@ class ReplayBoard:
                     comments=(),
                     minutes=proposal.minutes if proposal else None,
                     steps="\n".join(proposal.steps) if proposal else "",
+                    recipe_link=recipe_url(meal.menu) if meal.menu else None,
+                    shopping_items=(shopping or {}).get(meal.key, ""),
                 ),
             )
 
@@ -79,6 +87,10 @@ def run_board_replay(store: Store, household: Path) -> int:
         return 1
     first_day = f"{start}:dinner"
     next_day = f"{start + timedelta(days=1)}:dinner"
+    if not (
+        adapter.rows[first_day].recipe_link and adapter.rows[first_day].shopping_items
+    ):
+        return 1
     adapter.rows[first_day] = replace(
         adapter.rows[first_day],
         owner="배우자",

@@ -431,7 +431,11 @@ class Store:
             if not claimed.rowcount:
                 return None
             original = MealProposal.model_validate(
-                {field: payload[field] for field in MealProposal.model_fields}
+                {
+                    field: payload[field]
+                    for field in MealProposal.model_fields
+                    if field in payload
+                }
             )
             self._log(
                 db,

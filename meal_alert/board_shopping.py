@@ -43,5 +43,12 @@ def board_needs(plan: WeeklyPlan, approved: list[str]) -> list[Need]:
             name = shopping_name(ingredient)
             key = normalized(name)
             if key and key not in known:
-                needs.setdefault(key, Need(name=name, needed_on=row.day))
+                needs.setdefault(
+                    key,
+                    Need(
+                        name=name,
+                        needed_on=row.day,
+                        quantity=row.ingredient_quantity(ingredient),
+                    ),
+                )
     return list(needs.values())

@@ -1,12 +1,14 @@
 """SQLite persistence for weekly drafts, approvals, and question delivery."""
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
 from .domain import KST, Need, normalized
 from .state import Store
+from .weekly_messages import format_week_plan, format_week_shopping
 from .weekly_plan import PlannedMeal, WeeklyPlan, weekly_needs
 
 if TYPE_CHECKING:
@@ -24,6 +26,7 @@ CREATE TABLE IF NOT EXISTS weekly_drafts (
     start TEXT NOT NULL,
     plan TEXT NOT NULL,
     needs TEXT NOT NULL,
+    confirm_needs TEXT,
     base_revision INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT 'draft',
     shopping TEXT NOT NULL DEFAULT 'pending',
@@ -89,36 +92,41 @@ class WeeklyQuestion:
     lease_until: str
 
 
-def format_plan(draft_id: int, plan: WeeklyPlan, needs: list[Need]) -> str:
-    rows = [
-        f"**주간 식단 초안 {draft_id}**",
-        f"{plan.start} ~ {plan.start + timedelta(days=6)}",
-    ]
-    for day_offset in range(7):
-        day = plan.start + timedelta(days=day_offset)
-        breakfast = plan.meal_for(day, "breakfast")
-        dinner = plan.meal_for(day, "dinner")
-        if breakfast is None or dinner is None:
-            continue
-        rows.append(
-            f"{day:%m-%d} · 아침 {breakfast.menu or '건너뜀'} · "
-            f"저녁 {dinner.menu or '건너뜀'}\n"
-            f"  늦잠 세트 · {', '.join(breakfast.backup)}"
-        )
-    rows.append(format_needs(needs))
-    rows.append(
-        f"식단을 쓰려면 `주간 계획 승인 {draft_id}`을 보내 주세요. "
-        "바꿀 끼니는 글로 알려 주세요."
-    )
-    return "\n".join(rows)
+def _decode_needs(value: str | None) -> list[Need]:
+    return [Need.model_validate(item) for item in json.loads(value or "[]")]
 
 
-def format_needs(needs: list[Need]) -> str:
-    if not needs:
-        return "**장보기** 필요한 품목이 없어요."
-    return "**장보기**\n" + "\n".join(
-        f"- {need.name} ({need.needed_on:%m-%d} 필요)" for need in needs
+def _encode_needs(needs: Sequence[Need]) -> str:
+    return json.dumps(
+        [need.model_dump(mode="json") for need in needs], ensure_ascii=False
     )
+
+
+def format_plan(
+    draft_id: int,
+    plan: WeeklyPlan,
+    needs: list[Need],
+    confirm_needs: Sequence[Need] = (),
+) -> str:
+    return (
+        f"{format_week_plan(draft_id, plan)}\n\n{format_week_shopping(plan, needs, confirm_needs)}\n\n"
+        f"식단을 쓰려면 `주간 계획 승인 {draft_id}`을 보내 주세요. 바꿀 끼니는 글로 알려 주세요."
+    )
+
+
+def shopping_notice(
+    draft_id: int,
+    plan: WeeklyPlan,
+    needs: list[Need],
+    shopping_state: str,
+    confirm_needs: Sequence[Need] = (),
+) -> str:
+    content = format_week_shopping(plan, needs, confirm_needs)
+    if needs and shopping_state == "pending":
+        content += f"\n\n담으려면 `주간 장보기 승인 {draft_id}`을 보내 주세요."
+    elif needs and shopping_state == "approved":
+        content += "\n\n이미 승인한 장보기 목록이에요."
+    return content
 
 
 def format_change(trace: dict[str, Any]) -> str:
@@ -145,17 +153,24 @@ class WeeklyStore:
         self.store = store
         with store.transaction() as db:
             db.executescript(SCHEMA)
+        with store.transaction(write=True) as db:
+            if not any(
+                column["name"] == "confirm_needs"
+                for column in db.execute("PRAGMA table_info(weekly_drafts)")
+            ):
+                db.execute("ALTER TABLE weekly_drafts ADD COLUMN confirm_needs TEXT")
 
     @staticmethod
     def _revision(db: Any) -> int:
         return db.execute("SELECT revision FROM weekly_meta WHERE id = 1").fetchone()[0]
 
     @staticmethod
-    def _outbox(db: Any, name: str, content: str) -> None:
-        db.execute(
+    def _outbox(db: Any, name: str, content: str) -> bool:
+        row = db.execute(
             "INSERT OR IGNORE INTO weekly_notices(name, content) VALUES (?, ?)",
             (name, content),
         )
+        return bool(row.rowcount)
 
     @staticmethod
     def _approved_inventory(db: Any, day: date) -> list[str]:
@@ -284,13 +299,82 @@ class WeeklyStore:
     def format_draft(self, draft_id: int) -> str:
         with self.store.transaction() as db:
             row = db.execute(
-                "SELECT plan, needs FROM weekly_drafts WHERE id = ?", (draft_id,)
+                "SELECT plan, needs, confirm_needs FROM weekly_drafts WHERE id = ?",
+                (draft_id,),
             ).fetchone()
         if row is None:
             raise LookupError("주간 식단 초안을 찾지 못했어요.")
         plan = WeeklyPlan.model_validate_json(row["plan"])
-        needs = [Need.model_validate(item) for item in json.loads(row["needs"])]
-        return format_plan(draft_id, plan, needs)
+        return format_plan(
+            draft_id,
+            plan,
+            _decode_needs(row["needs"]),
+            _decode_needs(row["confirm_needs"]),
+        )
+
+    def queue_format_resend(
+        self, day: date, draft_id: int | None = None
+    ) -> tuple[int, bool] | None:
+        with self.store.transaction(write=True) as db:
+            row = db.execute(
+                """
+                SELECT id, status, plan, needs, confirm_needs, shopping FROM weekly_drafts d
+                WHERE (? IS NULL OR d.id = ?)
+                  AND (
+                    (d.status = 'draft' AND d.base_revision = (SELECT revision FROM weekly_meta WHERE id = 1)
+                        AND (d.start BETWEEN ? AND ? OR ? IS NOT NULL))
+                    OR (d.status = 'approved' AND EXISTS (
+                        SELECT 1 FROM weekly_meal_slots s WHERE s.draft_id = d.id AND s.day = ?
+                    ))
+                  )
+                ORDER BY d.id DESC LIMIT 1
+                """,
+                (
+                    draft_id,
+                    draft_id,
+                    (day - timedelta(days=6)).isoformat(),
+                    day.isoformat(),
+                    draft_id,
+                    day.isoformat(),
+                ),
+            ).fetchone()
+            if row is None:
+                return None
+            selected = row["id"]
+            plan = WeeklyPlan.model_validate_json(row["plan"])
+            needs = _decode_needs(row["needs"])
+            confirm_needs = _decode_needs(row["confirm_needs"])
+            if row["status"] == "approved":
+                # An overlapping approved plan can have replaced part of this original week.
+                active = {
+                    slot["slot"]: PlannedMeal.model_validate_json(slot["meal"])
+                    for slot in db.execute(
+                        "SELECT slot, meal FROM weekly_meal_slots WHERE day BETWEEN ? AND ?",
+                        (
+                            plan.start.isoformat(),
+                            (plan.start + timedelta(days=6)).isoformat(),
+                        ),
+                    )
+                }
+                plan = WeeklyPlan(
+                    start=plan.start, meals=[active[item.key] for item in plan.meals]
+                )
+                content = f"{format_week_plan(selected, plan, approved=True)}\n\n{shopping_notice(selected, plan, needs, row['shopping'], confirm_needs)}"
+            else:
+                content = format_plan(selected, plan, needs, confirm_needs)
+            inserted = self._outbox(db, f"format-resend:{selected}", content)
+            if inserted:
+                db.execute(
+                    "UPDATE weekly_notices SET state = 'failed' WHERE state = 'pending' AND name IN (?, ?)",
+                    (f"draft:{selected}", f"shopping:{selected}"),
+                )
+                self.store._log(
+                    db,
+                    f"{plan.start}:week",
+                    "weekly_format_resend_queued",
+                    {"draft_id": selected, "plan_state": row["status"]},
+                )
+            return selected, inserted
 
     def save_draft(
         self,
@@ -302,8 +386,11 @@ class WeeklyStore:
         source_message: int | None = None,
         trace: dict[str, Any] | None = None,
         added_inventory: list[str] | None = None,
+        confirm_needs: Sequence[Need] = (),
     ) -> int:
         serialized = plan.model_dump_json()
+        purchases = _encode_needs(needs)
+        confirmations = _encode_needs(confirm_needs)
         with self.store.transaction(write=True) as db:
             if expected_revision != self._revision(db):
                 raise WeeklyStateChanged(
@@ -318,10 +405,16 @@ class WeeklyStore:
                     return earlier["id"]
             earlier = db.execute(
                 """
-                SELECT id FROM weekly_drafts WHERE start = ? AND plan = ?
+                SELECT id FROM weekly_drafts WHERE start = ? AND plan = ? AND needs = ? AND confirm_needs = ?
                 AND status = 'draft' AND base_revision = ?
                 """,
-                (plan.start.isoformat(), serialized, expected_revision),
+                (
+                    plan.start.isoformat(),
+                    serialized,
+                    purchases,
+                    confirmations,
+                    expected_revision,
+                ),
             ).fetchone()
             if earlier is not None:
                 return earlier["id"]
@@ -348,17 +441,15 @@ class WeeklyStore:
             row = db.execute(
                 """
                 INSERT INTO weekly_drafts(
-                    start, plan, needs, base_revision, source_message, added_inventory, change_summary
+                    start, plan, needs, confirm_needs, base_revision, source_message, added_inventory, change_summary
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
                 """,
                 (
                     plan.start.isoformat(),
                     serialized,
-                    json.dumps(
-                        [need.model_dump(mode="json") for need in needs],
-                        ensure_ascii=False,
-                    ),
+                    purchases,
+                    confirmations,
                     expected_revision,
                     source_message,
                     json.dumps(added_inventory or [], ensure_ascii=False),
@@ -366,7 +457,7 @@ class WeeklyStore:
                 ),
             ).fetchone()
             draft_id = row["id"]
-            content = format_plan(draft_id, plan, needs)
+            content = format_plan(draft_id, plan, needs, confirm_needs)
             if trace:
                 content = f"{format_change(trace)}\n\n{content}"
             self._outbox(db, f"draft:{draft_id}", content)
@@ -439,17 +530,24 @@ class WeeklyStore:
                     for need in weekly_needs(plan, [])
                 ],
             )
-            needs = [Need.model_validate(item) for item in json.loads(row["needs"])]
+            needs = _decode_needs(row["needs"])
+            confirm_needs = _decode_needs(row["confirm_needs"])
             if kakao is not None:
                 kakao.queue_week(
-                    db, draft_id, plan, needs, approved_at or datetime.now(KST)
+                    db,
+                    draft_id,
+                    plan,
+                    needs,
+                    approved_at or datetime.now(KST),
+                    confirm_needs=confirm_needs,
                 )
-            if needs:
+            if needs or confirm_needs:
                 self._outbox(
                     db,
                     f"shopping:{draft_id}",
-                    f"{format_needs(needs)}\n\n"
-                    f"담으려면 `주간 장보기 승인 {draft_id}`을 보내 주세요.",
+                    shopping_notice(
+                        draft_id, plan, needs, row["shopping"], confirm_needs
+                    ),
                 )
             self.store._log(
                 db,

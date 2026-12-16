@@ -29,6 +29,7 @@ Step = Annotated[
         strip_whitespace=True, min_length=1, max_length=160, pattern=r"^[^\r\n]+$"
     ),
 ]
+DEFAULT_PANTRY_STAPLES = ("간장", "설탕", "참기름", "소금", "식용유", "쌀", "밥")
 
 
 class StrictModel(BaseModel):
@@ -39,11 +40,21 @@ class Pantry(StrictModel):
     confirmed: list[ShortText] = Field(default_factory=list)
     uncertain: list[ShortText] = Field(default_factory=list)
     freezer: list[ShortText] = Field(default_factory=list)
+    staples: list[ShortText] = Field(
+        default_factory=lambda: list(DEFAULT_PANTRY_STAPLES),
+        exclude_if=lambda items: tuple(items) == DEFAULT_PANTRY_STAPLES,
+    )
+    confirmed_on: dict[ShortText, date] = Field(
+        default_factory=dict, exclude_if=lambda dates: not dates
+    )
 
 
 class Need(StrictModel):
     name: ShortText
     needed_on: date
+    quantity: ShortText | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class Skip(StrictModel):
@@ -115,13 +126,23 @@ class MealProposal(StrictModel):
     minutes: int = Field(ge=1, le=180)
     steps: list[Step] = Field(min_length=1, max_length=5)
     ingredients: list[ShortText] = Field(min_length=1, max_length=8)
+    ingredient_amounts: dict[ShortText, ShortText] = Field(
+        default_factory=dict,
+        exclude_if=lambda value: not value,
+        description="레시피에 제시한 재료별 양. 분량이 빠진 재료는 비워 둔다.",
+    )
 
     @model_validator(mode="after")
     def no_duplicate_ingredients(self) -> "MealProposal":
-        if len({normalized(name) for name in self.ingredients}) != len(
-            self.ingredients
-        ):
+        ingredient_keys = {normalized(name) for name in self.ingredients}
+        if len(ingredient_keys) != len(self.ingredients):
             raise ValueError("재료를 중복 입력할 수 없습니다.")
+        amount_keys = {normalized(name) for name in self.ingredient_amounts}
+        if (
+            len(amount_keys) != len(self.ingredient_amounts)
+            or not amount_keys <= ingredient_keys
+        ):
+            raise ValueError("재료 양은 사용한 재료마다 한 번씩만 지정하세요.")
         return self
 
 

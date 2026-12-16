@@ -10,8 +10,10 @@ from discord.ext import tasks
 from .delivery import DeliverySkipped, dispatch_pending
 from .domain import KST, MealEvent, breakfast_reminder_at
 from .kakao_notices import KakaoFailure
+from .recipe_links import recipe_url
 from .service import MealService, ProposalUnavailable, format_breakfast_reminder
 from .state import BREAKFAST_REMINDER, REMINDER_HELD, Action
+from .weekly_messages import discord_weekly_parts
 
 log = logging.getLogger(__name__)
 HOUSEHOLD_BUTTONS = ((True, "맞아요"), (False, "아니에요"))
@@ -48,6 +50,19 @@ def can_answer(
     actor: int, channel: int | None, owner: int, delivery_channel: int
 ) -> bool:
     return actor == owner and channel == delivery_channel
+
+
+def meal_recipe(
+    content: str, menu: str, view: discord.ui.View | None = None
+) -> tuple[str, discord.ui.View | None]:
+    url = recipe_url(menu)
+    linked = f"{content}\n[레시피 검색](<{url}>)"
+    if len(linked.encode("utf-16-le")) // 2 <= 2000:
+        return linked, view
+    if view is None:
+        view = discord.ui.View()
+    view.add_item(discord.ui.Button(label="레시피 검색", url=url))
+    return content, view
 
 
 class MealButton(
@@ -226,16 +241,8 @@ class MealBot(discord.Client):
             ident, content = notice
             succeeded = False
             try:
-                parts: list[str] = []
-                length = 0
-                for row in content.splitlines():
-                    if length + len(row) + 1 > 1900 and parts:
-                        await channel.send("\n".join(parts))
-                        parts, length = [], 0
-                    parts.append(row)
-                    length += len(row) + 1
-                if parts:
-                    await channel.send("\n".join(parts))
+                for part in discord_weekly_parts(content):
+                    await channel.send(part, suppress_embeds=True)
                 succeeded = True
             finally:
                 await asyncio.to_thread(
@@ -310,7 +317,15 @@ class MealBot(discord.Client):
                     content = format_breakfast_reminder(
                         message["payload"], confirmed=True
                     )
-                    sent = await channel.send(content, nonce=message["nonce"])
+                    content, recipe_view = meal_recipe(
+                        content, message["payload"]["menu"]
+                    )
+                    if recipe_view is None:
+                        sent = await channel.send(content, nonce=message["nonce"])
+                    else:
+                        sent = await channel.send(
+                            content, view=recipe_view, nonce=message["nonce"]
+                        )
                     return sent.id
             view = buttons_for(
                 message["proposal_id"],
@@ -318,6 +333,9 @@ class MealBot(discord.Client):
                 bool(message["payload"].get("preference")),
                 tomorrow=event is not None and event.meal_date > now.date(),
             )
+        if kind in ("menu", BREAKFAST_REMINDER):
+            content, view = meal_recipe(content, message["payload"]["menu"], view)
+        assert view is not None
         sent = await channel.send(
             content,
             view=view,

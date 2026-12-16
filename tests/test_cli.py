@@ -89,7 +89,7 @@ class CommandLineTests(unittest.TestCase):
             "no-shopping",
         )
         self.assertEqual(status, 0, text)
-        self.assertIn("12월 15일 아침", text)
+        self.assertIn("12월 15일 [아침]", text)
         self.assertIn("약 10분", text)
         self.assertIn("내일은 안 해요", text)
         self.assertIn("오늘은 안 사도 돼요", text)
@@ -104,7 +104,7 @@ class CommandLineTests(unittest.TestCase):
             "correction-remember",
         )
         self.assertEqual(status, 0, text)
-        self.assertIn("12월 19일 아침 · 두부 양파 덮밥과 데친 브로콜리", text)
+        self.assertIn("12월 19일 [아침] 두부 양파 덮밥과 데친 브로콜리", text)
         status, history = self.invoke("history", "--replay")
         self.assertEqual(status, 0, history)
         events = [
@@ -119,9 +119,9 @@ class CommandLineTests(unittest.TestCase):
 
     def test_weekend_proposals_use_eating_date(self) -> None:
         for when, label in (
-            ("2026-12-18T22:00:00+09:00", "12월 19일 아침"),
-            ("2026-12-19T17:30:00+09:00", "12월 19일 저녁"),
-            ("2026-12-20T22:00:00+09:00", "12월 21일 아침"),
+            ("2026-12-18T22:00:00+09:00", "12월 19일 [아침]"),
+            ("2026-12-19T17:30:00+09:00", "12월 19일 [저녁]"),
+            ("2026-12-20T22:00:00+09:00", "12월 21일 [아침]"),
         ):
             with self.subTest(when=when):
                 status, text = self.invoke(
@@ -133,7 +133,7 @@ class CommandLineTests(unittest.TestCase):
     def test_weekend_reminder_replays_all_three_answer_states(self) -> None:
         directory = self.data
         for scenario, label in (
-            ("reminder-accepted", "**아침 리마인드"),
+            ("reminder-accepted", "· 리마인드**"),
             ("reminder-unanswered", "오늘은 안 해요"),
             ("reminder-skipped", "아침 리마인드 발송 0건"),
         ):

@@ -23,6 +23,7 @@ KEYS = {
     "KAKAO_CLIENT_SECRET",
 }
 Post = Callable[[str, dict[str, str], str | None], tuple[int, Any]]
+RecipeButtons = tuple[tuple[str, str], ...]
 
 
 class KakaoError(Exception):
@@ -142,16 +143,24 @@ class KakaoSelf:
         except (OSError, ValueError):
             raise KakaoError("send") from None
 
-    def send(self, text: str, board_url: str) -> None:
-        template = json.dumps(
-            {
-                "object_type": "text",
-                "text": text,
-                "link": {"web_url": board_url, "mobile_web_url": board_url},
-                "button_title": "식단 보드 열기",
-            },
-            ensure_ascii=False,
-        )
+    def send(self, text: str, board_url: str, recipes: RecipeButtons = ()) -> None:
+        board_link = {"web_url": board_url, "mobile_web_url": board_url}
+        payload: dict[str, Any] = {
+            "object_type": "text",
+            "text": text,
+            "link": board_link,
+        }
+        if recipes:
+            buttons = [
+                {"title": label, "link": {"web_url": url, "mobile_web_url": url}}
+                for label, url in recipes
+            ]
+            if len(buttons) == 1:
+                buttons.append({"title": "식단 보드 열기", "link": board_link})
+            payload["buttons"] = buttons
+        else:
+            payload["button_title"] = "식단 보드 열기"
+        template = json.dumps(payload, ensure_ascii=False)
         try:
             from fcntl import LOCK_EX, flock
 

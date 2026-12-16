@@ -18,6 +18,7 @@ class BoardShoppingTests(unittest.TestCase):
             "요거트",
             "플레인 요거트",
         ]
+        source["meals"][0]["proposal"]["ingredient_amounts"] = {}
         plan = WeeklyPlan.model_validate(source)
         needs = board_needs(plan, [])
         names = [item.name for item in needs]

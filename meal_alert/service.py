@@ -31,6 +31,7 @@ from .weekly_changes import (
     propose_weekly_change,
     shopping_changes,
 )
+from .weekly_pantry import weekly_pantry
 from .weekly_plan import WeeklyPlan, generate_weekly_plan, weekly_needs
 from .weekly_store import WeeklyStateChanged, WeeklyStore
 
@@ -95,7 +96,7 @@ def format_proposal(payload: dict[str, Any]) -> str:
     missing = ", ".join(payload["missing"])
     check = ", ".join(payload["uncertain"])
     lines = [
-        f"**{event.meal_date.month}월 {event.meal_date.day}일 {meal} · {payload['menu']}**",
+        f"**{event.meal_date.month}월 {event.meal_date.day}일 [{meal}] {payload['menu']}**",
         payload["reason"],
         f"\n**레시피 · 약 {payload['minutes']}분**\n{recipe}",
         f"\n**있는 재료** {available}",
@@ -124,7 +125,7 @@ def format_breakfast_reminder(payload: dict[str, Any], *, confirmed: bool) -> st
     recipe = "\n".join(
         f"{index}. {step}" for index, step in enumerate(payload["steps"], start=1)
     )
-    summary = f"**아침 리마인드 · {payload['menu']}**\n{recipe}"
+    summary = f"**[아침] {payload['menu']} · 리마인드**\n{recipe}"
     if backup := payload.get("breakfast_backup"):
         summary += f"\n**2분 늦잠 세트** {', '.join(backup)}"
     return summary
@@ -316,17 +317,11 @@ class MealService:
         *,
         model: BaseChatModel | None = None,
         excluded: dict[str, str] | None = None,
+        today: date | None = None,
     ) -> tuple[int, WeeklyPlan]:
         fixed = fixed or {}
         excluded = dict(excluded or {})
         pending = self.weekly.pending(start)
-        if pending:
-            slots = {meal.key: meal for meal in pending[1].meals}
-            if all(
-                key in slots and slots[key].fixed_menu == menu
-                for key, menu in fixed.items()
-            ) and all(key in slots and slots[key].skip_reason for key in excluded):
-                return pending
         context = self.weekly.context(start)
         household = self.household()
         updates = self.store.household_updates()
@@ -365,6 +360,12 @@ class MealService:
             preferences.append(
                 "다음 계획에서 검토할 재료: " + ", ".join(context.deferred)
             )
+        stock = weekly_pantry(
+            household.pantry,
+            today=today
+            or (start if self.mode == "replay" else datetime.now(KST).date()),
+            confirmed_inventory=approved,
+        )
 
         def record_read(evidence: dict[str, Any]) -> None:
             self.store.log(
@@ -374,21 +375,35 @@ class MealService:
                 result=evidence,
             )
 
-        plan = generate_weekly_plan(
-            model or self.model(MealEvent.breakfast_for(start), False),
-            start,
-            fixed,
-            context.existing,
-            list(dict.fromkeys(approved)),
-            preferences,
-            record_read,
-            excluded=excluded,
-        )
+        slots = {meal.key: meal for meal in pending[1].meals} if pending else {}
+        if (
+            pending
+            and all(
+                key in slots and slots[key].fixed_menu == menu
+                for key, menu in fixed.items()
+            )
+            and all(key in slots and slots[key].skip_reason for key in excluded)
+        ):
+            plan = pending[1]
+        else:
+            plan = generate_weekly_plan(
+                model or self.model(MealEvent.breakfast_for(start), False),
+                start,
+                fixed,
+                context.existing,
+                stock.available,
+                preferences,
+                record_read,
+                excluded=excluded,
+            )
+        candidates = (board_needs if self.board else weekly_needs)(plan, [])
+        needs, confirm_needs = stock.split_needs(candidates)
         ident = self.weekly.save_draft(
             plan,
-            (board_needs if self.board else weekly_needs)(plan, approved),
+            needs,
             context.revision,
             expected_pending=pending[0] if pending else None,
+            confirm_needs=confirm_needs,
         )
         return ident, plan
 
@@ -400,7 +415,10 @@ class MealService:
         succeeded = False
         try:
             self.create_weekly_draft(
-                question.start, question.fixed, excluded=question.excluded
+                question.start,
+                question.fixed,
+                excluded=question.excluded,
+                today=now.date(),
             )
             succeeded = True
         finally:
@@ -487,24 +505,28 @@ class MealService:
             known = [*context.approved]
             if self.board:
                 known.extend(self.board.inventory(plan.start))
-            before = [*known, *previous_inventory]
+            pantry = self.household().pantry
+            before = weekly_pantry(
+                pantry, today=today, confirmed_inventory=[*known, *previous_inventory]
+            )
             change = propose_weekly_change(
                 current,
                 content,
                 today,
-                before,
+                before.available,
             )
             if change is None:
                 return None
             added = list(
                 dict.fromkeys([*previous_inventory, *change.confirmed_inventory])
             )
-            approved = [*known, *added]
-            needs = (board_needs if self.board else weekly_needs)(change.plan, approved)
-            if self.board:
-                change.trace["shopping_dates"] = shopping_changes(
-                    board_needs(current, before), needs
-                )
+            after = weekly_pantry(
+                pantry, today=today, confirmed_inventory=[*known, *added]
+            )
+            collect = board_needs if self.board else weekly_needs
+            needs, confirm_needs = after.split_needs(collect(change.plan, []))
+            previous_needs, _ = before.split_needs(collect(current, []))
+            change.trace["shopping_dates"] = shopping_changes(previous_needs, needs)
             self.weekly.save_draft(
                 change.plan,
                 needs,
@@ -513,10 +535,13 @@ class MealService:
                 source_message=message_id,
                 trace=change.trace,
                 added_inventory=added,
+                confirm_needs=confirm_needs,
             )
             return "바뀐 끼니와 장보기 날짜를 확인해 주세요."
         except (WeeklyChangeError, WeeklyStateChanged) as exc:
             return str(exc)
+        except (OSError, ValueError):
+            return "장보기 판단에 필요한 로컬 재고 설정을 읽지 못했어요."
 
     def hold(self, event: MealEvent, reason: str) -> None:
         if self.store.claim_slot(event, mode=self.mode):

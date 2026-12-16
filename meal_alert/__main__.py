@@ -4,17 +4,16 @@ import json
 import logging
 import os
 import sqlite3
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
 import discord
 from langchain.chat_models import init_chat_model
 
-from .board_shopping import board_needs
 from .decision import DecisionError
 from .discord_bot import MealBot
-from .domain import Household, MealEvent, breakfast_reminder_at
+from .domain import KST, Household, MealEvent, breakfast_reminder_at
 from .export_traces import CASES, DEFAULT_OUTPUT, ExportError, export_traces
 from .kakao_notices import KakaoNotices, validate_board_url
 from .kakao_self import KakaoSelf, read_values, validate_env_file
@@ -34,8 +33,10 @@ from .replay_kakao import run_kakao_replay
 from .service import MealService
 from .state import Store
 from .trial_draft import trial_draft
-from .weekly_changes import WeeklyChangeError, propose_weekly_change
-from .weekly_plan import replay_weekly_model, weekly_needs
+from .weekly_changes import WeeklyChangeError, propose_weekly_change, shopping_changes
+from .weekly_pantry import weekly_pantry
+from .weekly_plan import WeeklyMealKind, replay_weekly_model, weekly_needs
+from .weekly_store import WeeklyStore
 
 
 class ConfigurationError(Exception):
@@ -189,34 +190,33 @@ async def replay(
     )
 
 
-def fixed_dinners(values: list[str]) -> dict[str, str]:
-    dinners = {}
+def fixed_meals(values: list[str], meal: WeeklyMealKind) -> dict[str, str]:
+    meals = {}
+    label = "아침" if meal == "breakfast" else "저녁"
     for value in values:
         day_text, separator, menu = value.partition("=")
         try:
             day = date.fromisoformat(day_text)
         except ValueError as exc:
             raise ConfigurationError(
-                "확정 저녁은 YYYY-MM-DD=메뉴로 입력하세요."
+                f"확정 {label}은 YYYY-MM-DD=메뉴로 입력하세요."
             ) from exc
-        key = f"{day}:dinner"
+        key = f"{day}:{meal}"
         title = menu.strip()
         if (
             not separator
             or not (1 <= len(title) <= 40)
             or title != " ".join(title.split())
         ):
-            raise ConfigurationError("확정 저녁은 YYYY-MM-DD=메뉴 한 줄로 입력하세요.")
-        if key in dinners and dinners[key] != title:
             raise ConfigurationError(
-                "같은 날짜에 두 가지 확정 저녁을 지정할 수 없어요."
+                f"확정 {label}은 YYYY-MM-DD=메뉴 한 줄로 입력하세요."
             )
-        dinners[key] = title
-    return dinners
-
-
-def table_cell(value: str) -> str:
-    return " ".join(value.split()).replace("|", "\\|")
+        if key in meals and meals[key] != title:
+            raise ConfigurationError(
+                f"같은 날짜에 두 가지 확정 {label}을 지정할 수 없어요."
+            )
+        meals[key] = title
+    return meals
 
 
 def run_weekly_plan(args: argparse.Namespace, data_dir: Path) -> int:
@@ -224,7 +224,10 @@ def run_weekly_plan(args: argparse.Namespace, data_dir: Path) -> int:
         raise ConfigurationError(
             "재배치는 --replay와 --change-on, --change를 함께 지정하세요."
         )
-    fixed = fixed_dinners(args.fixed_dinner)
+    fixed = {
+        **fixed_meals(args.fixed_breakfast, "breakfast"),
+        **fixed_meals(args.fixed_dinner, "dinner"),
+    }
     board = None
     if args.replay:
         data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -252,31 +255,29 @@ def run_weekly_plan(args: argparse.Namespace, data_dir: Path) -> int:
         raise ConfigurationError(str(exc)) from exc
     if args.replay:
         print("가상 데이터 · Discord 발송 없음")
-    print(f"주간 계획 초안 {draft_id} · {plan.start}~{plan.start + timedelta(days=6)}")
-    print("| 날짜 | 끼니 | 메뉴 | 늦잠 세트 |\n|---|---|---|---|")
-    for meal in plan.meals:
-        kind = "아침" if meal.meal == "breakfast" else "저녁"
-        title = table_cell(meal.menu or "건너뜀")
-        backup = table_cell(", ".join(meal.backup))
-        print(f"| {meal.day} | {kind} | {title} | {backup} |")
-    approved = service.weekly.approved_inventory(plan.start)
-    if service.board is not None:
-        approved = [*approved, *service.board.inventory(plan.start)]
-    print("\n장보기 후보")
-    needs = (
-        board_needs(plan, approved)
-        if board is not None
-        else weekly_needs(plan, approved)
-    )
-    for item in needs:
-        print(f"- {item.needed_on} {item.name}")
+    print(service.weekly.format_draft(draft_id))
     if args.change:
+        pantry = service.household().pantry
+        approved = service.weekly.approved_inventory(plan.start)
+        before = weekly_pantry(
+            pantry, today=args.change_on, confirmed_inventory=approved
+        )
         try:
-            change = propose_weekly_change(plan, args.change, args.change_on, approved)
+            change = propose_weekly_change(
+                plan, args.change, args.change_on, before.available
+            )
         except WeeklyChangeError as exc:
             raise ConfigurationError(str(exc)) from exc
         if change is None:
             raise ConfigurationError("지원하는 주간 계획 재배치 문장을 입력하세요.")
+        after = weekly_pantry(
+            pantry,
+            today=args.change_on,
+            confirmed_inventory=[*approved, *change.confirmed_inventory],
+        )
+        previous, _ = before.split_needs(weekly_needs(plan, []))
+        current, _ = after.split_needs(weekly_needs(change.plan, []))
+        change.trace["shopping_dates"] = shopping_changes(previous, current)
         store.log(f"weekly:{plan.start}", "weekly_change_proposed", **change.trace)
         print("\n가상 재배치와 판단 기록")
         print(json.dumps(change.trace, ensure_ascii=False))
@@ -329,11 +330,22 @@ def parse_args() -> argparse.Namespace:
         "--fixed-dinner", action="append", default=[], metavar="DATE=MENU"
     )
     weekly.add_argument(
+        "--fixed-breakfast", action="append", default=[], metavar="DATE=MENU"
+    )
+    weekly.add_argument(
         "--replay", action="store_true", help="키 없이 가상 입력으로 재생"
     )
     weekly.add_argument("--change", help="가상 재배치 요청")
     weekly.add_argument(
         "--change-on", type=date.fromisoformat, help="가상 재배치 요청일"
+    )
+    resend = commands.add_parser(
+        "weekly-resend", help="기존 주간 계획을 새 형식으로 한 번 발송 대기열에 등록"
+    )
+    resend.add_argument("--data-dir", type=Path, required=True)
+    resend.add_argument("--draft-id", type=int, help="다시 보낼 기존 계획 번호")
+    resend.add_argument(
+        "--replay", action="store_true", help="재생 데이터베이스에만 등록"
     )
     board = commands.add_parser(
         "board-replay", help="가상 노션 보드 동기화와 판단 재생"
@@ -361,6 +373,23 @@ def main() -> int:
         data_dir = external_path(args.data_dir)
         if args.command == "weekly-plan":
             return run_weekly_plan(args, data_dir)
+        if args.command == "weekly-resend":
+            database = "replay.sqlite3" if args.replay else "meal-alert.sqlite3"
+            path = external_path(data_dir / database)
+            if not path.is_file():
+                raise ConfigurationError("재전송에 사용할 데이터베이스가 없습니다.")
+            result = WeeklyStore(Store(path)).queue_format_resend(
+                datetime.now(KST).date(), args.draft_id
+            )
+            if result is None:
+                raise ConfigurationError(
+                    "다시 보낼 주간 초안이나 이번 주 승인 계획이 없습니다."
+                )
+            draft_id, queued = result
+            print(
+                f"주간 계획 {draft_id}의 새 형식 재전송을 {'대기열에 등록했어요' if queued else '이미 등록했어요'}."
+            )
+            return 0
         if args.command == "board-replay":
             data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             return run_board_replay(

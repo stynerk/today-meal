@@ -47,6 +47,17 @@ class KakaoSelfTests(unittest.TestCase):
             },
         )
 
+    def test_recipe_button_preserves_board_link_in_kakao_payload(self):
+        self.post.return_value = (200, {"result_code": 0})
+        recipe = "https://www.10000recipe.com/recipe/list.html?q=tofu"
+        self.kakao.send("저녁", BOARD_URL, (("레시피", recipe),))
+        template = json.loads(self.post.call_args.args[1]["template_object"])
+        self.assertEqual(template["link"]["web_url"], BOARD_URL)
+        self.assertEqual(
+            [button["link"]["web_url"] for button in template["buttons"]],
+            [recipe, BOARD_URL],
+        )
+
     def test_refresh_rotates_atomically_and_a_new_adapter_reads_rotated_token(self):
         self.post.side_effect = [
             (401, None),
