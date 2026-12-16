@@ -26,6 +26,7 @@ from .domain import (
     MealRevision,
     normalized,
 )
+from .model_failures import ModelCallError, classify_model_failure
 
 SYSTEM_PROMPT = """가족 식단을 돕는 조리 계획 에이전트다. 먼저 read_household 도구를 불러 재고,
 최근 음식과 반응, 가족 선호를 확인하고 구조화된 메뉴 하나만 반환한다.
@@ -171,7 +172,10 @@ def decide(
             for tool in request.tools
             if isinstance(tool, BaseTool) and tool.name == "read_household"
         ]
-        return handler(request.override(tools=visible))
+        try:
+            return handler(request.override(tools=visible))
+        except Exception as exc:  # noqa: BLE001 — provider errors have no shared base type.
+            raise ModelCallError(classify_model_failure(exc)) from None
 
     @wrap_tool_call
     def guard_tool(
