@@ -123,3 +123,15 @@ for scenario in reminder-accepted reminder-unanswered reminder-skipped; do
   .venv/bin/python -m meal_alert replay --at 2026-12-19T07:30:00+09:00 --scenario "$scenario" --data-dir "$(mktemp -d)"
 done
 ```
+
+## 8. 끼니별 시험 기록 초안
+
+운영 호스트에서 먹는 날의 날짜를 지정하면 판단 기록을 읽어 Markdown 표를 출력합니다. 전날 밤 아침 제안과 당일 리마인드는 같은 아침 행에 반영됩니다.
+
+```sh
+.venv/bin/python -m meal_alert trial-draft --date 2026-12-16 --data-dir "$MEAL_DATA_DIR"
+```
+
+- 표는 제안 메뉴명과 채택·수정·거절, 장보기 승인 여부, 보류·침묵을 요약합니다. 메뉴명은 줄바꿈을 정리해 최대 40자로 표시합니다. 가족 원문, Discord ID와 모델의 설명은 표에 옮기지 않습니다.
+- 운영 DB는 읽기 전용으로 열고, 해당 날짜에 끼니 기록이 없으면 `기록 없음`을 출력합니다. `배운 것` 칸과 Claude 비교는 시험 담당자가 채웁니다.
+- 재생으로 만든 DB를 쓰려면 `--replay`를 붙이고 재생에 사용한 데이터 디렉터리를 지정합니다.
