@@ -3,7 +3,8 @@ import asyncio
 import json
 import logging
 import os
-from datetime import datetime
+import sqlite3
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,7 @@ from .replay import (
 from .replay_household import HOUSEHOLD_SCENARIO, run_household_replay
 from .service import MealService
 from .state import Store
+from .trial_draft import trial_draft
 
 
 class ConfigurationError(Exception):
@@ -141,6 +143,7 @@ def parse_args() -> argparse.Namespace:
         "replay": "가상 이벤트를 Discord 발송 없이 재생",
         "history": "로컬 판단 기록(JSONL) 보기",
         "shopping": "승인된 로컬 장보기 목록(JSONL) 보기",
+        "trial-draft": "공유용 끼니별 시험 기록 초안 출력",
     }
     for command, description in descriptions.items():
         options = commands.add_parser(command, help=description)
@@ -154,10 +157,12 @@ def parse_args() -> argparse.Namespace:
                 choices=(*SCENARIOS, HOUSEHOLD_SCENARIO, *REMINDER_SCENARIOS),
                 default="approve",
             )
-        if command in ("history", "shopping"):
+        if command in ("history", "shopping", "trial-draft"):
             options.add_argument(
                 "--replay", action="store_true", help="가상 재생 기록 읽기"
             )
+        if command == "trial-draft":
+            options.add_argument("--date", required=True, help="먹는 날(YYYY-MM-DD)")
     export = commands.add_parser(
         "export-traces", help=f"제출용 가상 재생 기록 {len(CASES)}개 내보내기"
     )
@@ -180,9 +185,23 @@ def main() -> int:
         if args.command == "replay":
             data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             return asyncio.run(replay(args.at, args.scenario, data_dir))
-        if args.command in ("history", "shopping"):
+        if args.command in ("history", "shopping", "trial-draft"):
             database = "replay.sqlite3" if args.replay else "meal-alert.sqlite3"
             path = external_path(data_dir / database)
+            if args.command == "trial-draft":
+                try:
+                    meal_date = date.fromisoformat(args.date)
+                    if meal_date.isoformat() != args.date:
+                        raise ValueError
+                except ValueError:
+                    print("날짜를 YYYY-MM-DD 형식으로 입력하세요.")
+                    return 1
+                try:
+                    print(trial_draft(path, meal_date))
+                except (OSError, sqlite3.Error, TypeError, ValueError):
+                    print("판단 기록을 읽지 못했습니다.")
+                    return 1
+                return 0
             if not path.is_file():
                 raise ConfigurationError("아직 해당 실행의 데이터베이스가 없습니다.")
             store = Store(path)
