@@ -286,7 +286,7 @@ class KakaoNotices:
             details = {
                 "recipient": recipient,
                 "sent": sent,
-                "board_url": self.board_url,
+                "board_link_included": bool(sent),
             }
             if sender is None:
                 self.store._log(

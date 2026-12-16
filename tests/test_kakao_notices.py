@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from dataclasses import replace
@@ -104,6 +105,8 @@ class KakaoNoticeTests(unittest.IsolatedAsyncioTestCase):
             {row["details"]["recipient"] for row in actions}, {"owner", "spouse"}
         )
         self.assertTrue(all(row["details"]["sent"] for row in actions))
+        self.assertTrue(all(row["details"]["board_link_included"] for row in actions))
+        self.assertNotIn(BOARD_URL, json.dumps(actions))
         self.assertEqual(self.store.shopping(), [])
 
     def test_long_parts_preserve_korean_and_surrogate_widths(self):
@@ -213,10 +216,14 @@ class KakaoNoticeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("알림을 발송" in notice for notice in notices))
         self.hj.assert_called_once()
         self.spouse.assert_called_once()
-        self.assertEqual(
-            len([row for row in self.store.audit() if row["action"] == "kakao_failed"]),
-            2,
+        failures = [
+            row for row in self.store.audit() if row["action"] == "kakao_failed"
+        ]
+        self.assertEqual(len(failures), 2)
+        self.assertTrue(
+            all(not row["details"]["board_link_included"] for row in failures)
         )
+        self.assertNotIn(BOARD_URL, json.dumps(failures))
 
     def test_partial_failure_stops_remaining_parts_without_duplicate(self):
         self.hj.side_effect = [None, KakaoError("send")]
@@ -227,6 +234,8 @@ class KakaoNoticeTests(unittest.IsolatedAsyncioTestCase):
             row for row in self.store.audit() if row["action"] == "kakao_failed"
         )
         self.assertEqual(len(failed["details"]["sent"]), 1)
+        self.assertTrue(failed["details"]["board_link_included"])
+        self.assertNotIn(BOARD_URL, json.dumps(failed))
         self.assertGreaterEqual(failed["details"]["parts_skipped"], 1)
         self.assertEqual(self.hj.call_count, 2)
         self.assertGreater(self.spouse.call_count, 0)
