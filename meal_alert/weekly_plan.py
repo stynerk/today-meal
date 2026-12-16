@@ -26,11 +26,28 @@ from .domain import Line, MealProposal, Need, ShortText, StrictModel, normalized
 WeeklyMealKind = Literal["breakfast", "dinner"]
 MEAL_KINDS: tuple[WeeklyMealKind, ...] = ("breakfast", "dinner")
 WEEK_DAYS = 7
+READY_BACKUP_FOODS = (
+    "바나나",
+    "사과",
+    "배",
+    "귤",
+    "우유",
+    "두유",
+    "요거트",
+    "요구르트",
+    "플레인 요거트",
+    "치즈",
+    "빵",
+    "식빵",
+    "크래커",
+    "시리얼",
+    "삶은 달걀",
+)
+READY_BACKUP_KEYS = {normalized(name) for name in READY_BACKUP_FOODS}
 
 WEEKLY_PROMPT = """아이 식단의 아침과 저녁 계획을 짠다. 먼저 read_week_context를 호출한다.
 먹는 날을 기준으로 날짜를 쓰고, 평일 아침은 손질부터 완성까지 10분 이내로 작성한다.
-모든 아침의 늦잠 세트는 바나나, 우유, 치즈, 바로 먹는 빵처럼
-조리 없이 2분 안에 꺼내 차릴 수 있는 음식 1~3개로 작성한다.
+모든 아침의 늦잠 세트도 조리 없이 2분 안에 먹을 수 있게 ready_backup_foods에서 음식 1~3개를 고른다.
 저녁의 늦잠 세트는 빈 목록이다. 제공된 알레르기와 선호는 일반 식사와 늦잠 세트에 모두 반영한다.
 read_week_context가 반환한 확정 일정은 그대로 유지한다. 장보기가 승인된 재료를 우선 사용하고
 구매나 재고를 추측해서 확정하지 않는다. 아이를 지칭할 때 첫째·둘째만 사용한다.
@@ -79,6 +96,8 @@ class PlannedMeal(StrictModel):
             food_names
         ):
             raise ValueError("늦잠 세트에 서로 다른 음식이 필요합니다.")
+        if set(food_names) - READY_BACKUP_KEYS:
+            raise ValueError("늦잠 세트는 바로 차릴 수 있는 음식으로 구성하세요.")
         if self.menu and ("\n" in self.menu or "\r" in self.menu):
             raise ValueError("메뉴 이름은 한 줄로 작성하세요.")
         if (
@@ -169,6 +188,7 @@ def generate_weekly_plan(
             "skip_slots": sorted(skips),
             "approved_grocery_items": approved,
             "preferences": preferences,
+            "ready_backup_foods": list(READY_BACKUP_FOODS),
         }
 
     @wrap_model_call

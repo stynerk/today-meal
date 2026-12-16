@@ -102,6 +102,15 @@ class WeeklyPlanTests(unittest.TestCase):
         with self.assertRaises(DecisionError):
             generate_weekly_plan(model, START, {}, [], [], [], lambda _: None)
 
+    def test_rejects_a_late_start_food_that_requires_cooking(self):
+        model = replay_weekly_model(START)
+        assert isinstance(model, ReplayModel)
+        draft = model.responses[-1]
+        assert isinstance(draft, AIMessage)
+        draft.tool_calls[0]["args"]["meals"][0]["backup"] = ["생닭"]
+        with self.assertRaises(DecisionError):
+            generate_weekly_plan(model, START, {}, [], [], [], lambda _: None)
+
     def test_requires_backup_and_all_distinct_dates(self):
         with self.assertRaises(ValidationError):
             PlannedMeal(day=START, meal="breakfast", fixed_menu="죽")
