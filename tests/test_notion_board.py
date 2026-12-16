@@ -4,7 +4,7 @@ from datetime import date
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
-from meal_alert.notion_board import NotionBoard, NotionBoardError, rich_text
+from meal_alert.notion_board import NotionBoard, NotionBoardError, plain_text, rich_text
 from meal_alert.recipe_links import recipe_url
 from meal_alert.weekly_plan import generate_weekly_plan, replay_weekly_model
 
@@ -103,6 +103,12 @@ class NotionBoardTests(unittest.TestCase):
         self.assertEqual(len(self.transport.rows), 14)
         row = self.transport.rows[1]
         properties = row["properties"]
+        self.assertEqual(plain_text(properties["메뉴"]["title"]), "[저녁] 유부초밥")
+        self.assertTrue(
+            plain_text(
+                self.transport.rows[0]["properties"]["메뉴"]["title"]
+            ).startswith("[아침] ")
+        )
         self.assertEqual(
             set(properties),
             {
@@ -224,9 +230,54 @@ class NotionBoardTests(unittest.TestCase):
         self.assertEqual(len(self.transport.writes), 15)
         scope = self.transport.writes[-1][2]["properties"]
         self.assertEqual(set(scope), {"메뉴", "상태", "조리 시간", "조리 순서"})
+        self.assertEqual(plain_text(scope["메뉴"]["title"]), "[저녁] 유부초밥")
         current = next(item for item in self.board.read_board() if item.key == SLOT)
         self.assertEqual((current.menu, current.owner), ("유부초밥", "배우자"))
         self.assertEqual(current.reactions, {"둘째": "안 먹음"})
+
+    def test_legacy_and_unmatched_manual_titles_get_only_one_correct_prefix(self):
+        plan = week()
+        self.board.sync_plan(plan)
+        first, second = (row["properties"] for row in self.transport.rows[:2])
+        first["메뉴"] = {"title": rich_text("달걀 토스트")}
+        second["메뉴"] = {
+            "title": [
+                *rich_text("[아침] [저"),
+                {
+                    "type": "text",
+                    "text": {
+                        "content": "녁] 수동 메뉴",
+                        "link": {"url": "https://example.org"},
+                    },
+                    "annotations": {"bold": True},
+                },
+            ]
+        }
+        second["장보기"] = {"checkbox": True}
+        second["상태"] = {"select": {"name": "외식"}}
+
+        self.assertEqual(
+            [row.menu for row in self.board.read_board()[:2]],
+            ["달걀 토스트", "수동 메뉴"],
+        )
+        self.board.sync_plan(plan, previous=plan)
+        self.board.sync_plan(plan, previous=plan)
+
+        self.assertEqual(len(self.transport.writes), 16)
+        self.assertEqual(plain_text(first["메뉴"]["title"]), "[아침] 달걀 토스트")
+        self.assertEqual(plain_text(second["메뉴"]["title"]), "[저녁] 수동 메뉴")
+        self.assertEqual(
+            second["메뉴"]["title"][1]["text"]["link"], {"url": "https://example.org"}
+        )
+        self.assertEqual(second["메뉴"]["title"][1]["annotations"], {"bold": True})
+        self.assertEqual(second["장보기"], {"checkbox": True})
+        self.assertEqual(second["상태"], {"select": {"name": "외식"}})
+        self.assertTrue(
+            all(
+                set(body["properties"]) == {"메뉴"}
+                for _, _, body in self.transport.writes[-2:]
+            )
+        )
 
     def test_seeded_manually_edited_and_checked_rows_keep_recipe(self):
         original = week()
