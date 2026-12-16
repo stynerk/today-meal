@@ -160,3 +160,21 @@ for change in '빵 사 왔어' '금요일 저녁 외식' '목요일 저녁은 �
   .venv/bin/python -m meal_alert weekly-plan --replay --start 2026-12-17 --change-on 2026-12-17 --change "$change" --data-dir "$(mktemp -d)"
 done
 ```
+
+## 10. 노션 주간 계획 보드
+
+보드를 연결하면 승인한 계획을 날짜와 끼니로 맞춰 씁니다. 약 5분마다 `read_board`로 칸과 댓글을 읽습니다. 담당자가 있거나 외식으로 표시되면 해당 끼니의 알림을 쉬고 이유를 기록합니다. 첫째·둘째 반응은 다음 계획에 쓰고, 체크된 행의 구매 재료는 재고 판단에 반영합니다.
+
+- 장보기에서 `계란`, `달걀`, `삶은 달걀`은 `달걀`로 묶습니다. `요거트`와 `플레인 요거트`는 각각 표시합니다. 레시피에는 원래 재료명을 표시합니다.
+- 가족이 바꾼 담당·반응·장보기 값을 보존합니다. 읽기가 실패하면 마지막으로 읽은 값을 쓰고 Discord로 알립니다.
+- 댓글로 알림을 쉬거나 반응을 반영하려면 등록한 가족 계정이 작성해야 합니다. 해석이 불확실하면 댓글 원문을 옮기지 않고 Discord로 한 번 확인합니다.
+
+아래 명령은 키 없이 가상 보드 쓰기, 칸·댓글 변경, 발송 분기와 읽기 실패를 재생합니다.
+
+```sh
+board_replay_dir="$(mktemp -d)"
+.venv/bin/python -m meal_alert board-replay --data-dir "$board_replay_dir"
+.venv/bin/python -m meal_alert history --replay --data-dir "$board_replay_dir"
+```
+
+운영 호스트에는 내부 연결의 토큰을 `NOTION_TOKEN`, `주간 계획`의 데이터 소스 ID를 `NOTION_DATA_SOURCE_ID`로 설정합니다. 댓글을 반영할 가족 계정 ID는 `NOTION_BOARD_MEMBER_IDS`에 쉼표로 구분해 설정합니다. 값은 호스트의 비공개 환경 파일에 둡니다. [노션 데이터 소스 ID 확인 방법](https://developers.notion.com/guides/get-started/upgrade-guide-2025-09-03)

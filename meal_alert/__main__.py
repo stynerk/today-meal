@@ -11,10 +11,12 @@ from typing import Any
 import discord
 from langchain.chat_models import init_chat_model
 
+from .board_shopping import board_needs
 from .decision import DecisionError
 from .discord_bot import MealBot
 from .domain import Household, MealEvent, breakfast_reminder_at
 from .export_traces import CASES, DEFAULT_OUTPUT, ExportError, export_traces
+from .notion_board import NotionBoard, NotionBoardError
 from .replay import (
     CORRECTION_SAMPLE,
     CORRECTION_SCENARIOS,
@@ -24,6 +26,7 @@ from .replay import (
     run_reminder_replay,
     run_replay,
 )
+from .replay_board import run_board_replay
 from .replay_household import HOUSEHOLD_SCENARIO, run_household_replay
 from .service import MealService
 from .state import Store
@@ -91,6 +94,21 @@ def config() -> tuple[str, int, int, str]:
 
 def configure_private_permissions() -> None:
     os.umask(0o077)
+
+
+def configured_board() -> NotionBoard | None:
+    token = os.environ.get("NOTION_TOKEN", "").strip()
+    data_source_id = os.environ.get("NOTION_DATA_SOURCE_ID", "").strip()
+    if not token and not data_source_id:
+        return None
+    if not token or not data_source_id:
+        raise ConfigurationError(
+            "NOTION_TOKEN과 NOTION_DATA_SOURCE_ID를 함께 설정하세요."
+        )
+    try:
+        return NotionBoard(token, data_source_id)
+    except NotionBoardError:
+        raise ConfigurationError("노션 보드의 데이터 소스 ID를 확인하세요.") from None
 
 
 def read_household(data_dir: Path) -> Path:
@@ -178,6 +196,7 @@ def run_weekly_plan(args: argparse.Namespace, data_dir: Path) -> int:
             "재배치는 --replay와 --change-on, --change를 함께 지정하세요."
         )
     fixed = fixed_dinners(args.fixed_dinner)
+    board = None
     if args.replay:
         data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         model = replay_weekly_model(args.start)
@@ -185,11 +204,19 @@ def run_weekly_plan(args: argparse.Namespace, data_dir: Path) -> int:
         database = "replay.sqlite3"
     else:
         household = read_household(data_dir)
+        board = configured_board()
         model = init_chat_model(configured_model(), timeout=120, max_retries=1)
         database = "meal-alert.sqlite3"
     store = Store(external_path(data_dir / database))
     mode = "replay" if args.replay else "live"
-    service = MealService(store, household, lambda _event, _alternate: model, mode=mode)
+    service = MealService(
+        store,
+        household,
+        lambda _event, _alternate: model,
+        mode=mode,
+        board=board,
+        board_members=os.environ.get("NOTION_BOARD_MEMBER_IDS", "").split(","),
+    )
     try:
         draft_id, plan = service.create_weekly_draft(args.start, fixed)
     except DecisionError as exc:
@@ -204,8 +231,15 @@ def run_weekly_plan(args: argparse.Namespace, data_dir: Path) -> int:
         backup = table_cell(", ".join(meal.backup))
         print(f"| {meal.day} | {kind} | {title} | {backup} |")
     approved = service.weekly.approved_inventory(plan.start)
+    if service.board is not None:
+        approved = [*approved, *service.board.inventory(plan.start)]
     print("\n장보기 후보")
-    for item in weekly_needs(plan, approved):
+    needs = (
+        board_needs(plan, approved)
+        if board is not None
+        else weekly_needs(plan, approved)
+    )
+    for item in needs:
         print(f"- {item.needed_on} {item.name}")
     if args.change:
         try:
@@ -272,6 +306,10 @@ def parse_args() -> argparse.Namespace:
     weekly.add_argument(
         "--change-on", type=date.fromisoformat, help="가상 재배치 요청일"
     )
+    board = commands.add_parser(
+        "board-replay", help="가상 노션 보드 동기화와 판단 재생"
+    )
+    board.add_argument("--data-dir", type=Path, required=True)
     return parser.parse_args()
 
 
@@ -289,6 +327,11 @@ def main() -> int:
         data_dir = external_path(args.data_dir)
         if args.command == "weekly-plan":
             return run_weekly_plan(args, data_dir)
+        if args.command == "board-replay":
+            data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            return run_board_replay(
+                Store(external_path(data_dir / "replay.sqlite3")), SAMPLE
+            )
         if args.command == "replay":
             data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             return asyncio.run(replay(args.at, args.scenario, data_dir))
@@ -316,6 +359,7 @@ def main() -> int:
             return 0
         household = read_household(data_dir)
         token, channel_id, owner_id, model_name = config()
+        board = configured_board()
         if args.command == "check":
             print(
                 "로컬 입력과 필수 환경변수를 확인했습니다. Discord·모델 연결은 확인하지 않았습니다."
@@ -329,6 +373,8 @@ def main() -> int:
             lambda _event, _alternate: model,
             mode="live",
             weekly_mode=True,
+            board=board,
+            board_members=os.environ.get("NOTION_BOARD_MEMBER_IDS", "").split(","),
         )
         MealBot(service, channel_id, owner_id).run(token, log_handler=None)
         return 0

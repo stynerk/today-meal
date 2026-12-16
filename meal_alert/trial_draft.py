@@ -21,6 +21,7 @@ IDENTIFYING_TEXT = re.compile(
 )
 TABLE_DELIMITERS = str.maketrans({char: " " for char in '|<>[]{}\\&\x60*~"“”'})
 SILENCE_REASONS = {
+    "board": "공유 보드의 담당 또는 외식",
     "confirmed_planned_meal": "이미 정한 끼니",
     "confirmed_recurring_meal": "반복 일정",
     "skip_meals": "이미 정한 끼니",

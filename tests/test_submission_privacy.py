@@ -1,6 +1,12 @@
 import re
 import unittest
+from datetime import date
 from pathlib import Path
+from unittest.mock import Mock
+from uuid import UUID
+
+from meal_alert.notion_board import NotionBoard, NotionBoardError
+from meal_alert.weekly_plan import generate_weekly_plan, replay_weekly_model
 
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC_DIRECTORIES = ("meal_alert", "tests", "examples", "docs/reference/replay-traces")
@@ -33,3 +39,20 @@ class SubmissionPrivacyTests(unittest.TestCase):
                 if pattern.search(content):
                     findings.append(f"{path.relative_to(ROOT)} ({label})")
         self.assertEqual(findings, [], "\n".join(findings))
+
+    def test_public_board_rejects_a_child_name_annotation_before_any_write(self):
+        start = date(2026, 12, 21)
+        plan = generate_weekly_plan(
+            replay_weekly_model(start), start, {}, [], [], [], lambda _: None
+        )
+        recipe = plan.meals[0].proposal
+        assert recipe is not None
+        private_recipe = recipe.model_copy(
+            update={"steps": ["첫째(가상어린이)에게 먼저 주세요."]}
+        )
+        plan.meals[0] = plan.meals[0].model_copy(update={"proposal": private_recipe})
+        transport = Mock()
+        board = NotionBoard("", str(UUID(int=100)), transport=transport)
+        with self.assertRaises(NotionBoardError):
+            board.sync_plan(plan)
+        transport.assert_not_called()
