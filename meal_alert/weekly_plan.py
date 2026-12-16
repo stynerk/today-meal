@@ -22,6 +22,7 @@ from pydantic import Field, ValidationError, model_validator
 
 from .decision import BREAKFAST_MAX_MINUTES, DecisionError, ReplayModel
 from .domain import Line, MealProposal, Need, ShortText, StrictModel, normalized
+from .model_failures import ModelCallError, classify_model_failure
 
 WeeklyMealKind = Literal["breakfast", "dinner"]
 MEAL_KINDS: tuple[WeeklyMealKind, ...] = ("breakfast", "dinner")
@@ -216,7 +217,10 @@ def generate_weekly_plan(
             for tool in request.tools
             if isinstance(tool, BaseTool) and tool.name == "read_week_context"
         ]
-        return handler(request.override(tools=tools))
+        try:
+            return handler(request.override(tools=tools))
+        except Exception as exc:  # noqa: BLE001 — provider errors have no shared base type.
+            raise ModelCallError(classify_model_failure(exc)) from None
 
     @wrap_tool_call
     def guard_tool(

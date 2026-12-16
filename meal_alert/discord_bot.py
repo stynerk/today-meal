@@ -231,6 +231,7 @@ class MealBot(discord.Client):
     async def setup_hook(self) -> None:
         self.add_dynamic_items(MealButton, HouseholdButton)
         self.meal_timer.start()
+        self.model_retry_timer.start()
         if self.meals.board:
             self.board_timer.start()
         if self.meals.kakao:
@@ -420,17 +421,30 @@ class MealBot(discord.Client):
                     unavailable=unavailable,
                 )
             await dispatch_pending(self.meals.store, self.send_meal)
-            if self.meals.weekly_mode:
-                try:
-                    channel = self.private_channel()
-                except ChannelUnavailable:
-                    return
-                try:
+            try:
+                channel = self.private_channel()
+            except ChannelUnavailable:
+                return
+            try:
+                if self.meals.weekly_mode:
                     await asyncio.to_thread(self.meals.advance_weekly, now)
-                finally:
-                    await self.send_weekly_notices(channel)
+            finally:
+                await self.send_weekly_notices(channel)
         except Exception as exc:  # noqa: BLE001 — one failed tick must not stop future meal notifications.
             log.warning("시각 이벤트 처리 보류 (%s)", type(exc).__name__)
+
+    @tasks.loop(seconds=10)
+    async def model_retry_timer(self) -> None:
+        if not self.is_ready():
+            return
+        try:
+            await asyncio.to_thread(self.meals.run_model_retry, datetime.now(KST))
+        except Exception as exc:  # noqa: BLE001 — keep provider response data out of logs.
+            log.warning("모델 재시도 처리 보류 (%s)", type(exc).__name__)
+
+    @model_retry_timer.before_loop
+    async def wait_for_model_retry(self) -> None:
+        await self.wait_until_ready()
 
     @meal_timer.before_loop
     async def wait_for_channel(self) -> None:
@@ -481,7 +495,7 @@ class MealBot(discord.Client):
             while result := await asyncio.to_thread(
                 kakao.deliver_one, datetime.now(KST)
             ):
-                if isinstance(result, KakaoFailure):
+                if isinstance(result, KakaoFailure) and result.discord_fallback:
                     try:
                         await self.private_channel().send(result.discord_text)
                     except (ChannelUnavailable, discord.HTTPException, OSError):
@@ -491,6 +505,7 @@ class MealBot(discord.Client):
 
     async def close(self) -> None:
         self.meal_timer.cancel()
+        self.model_retry_timer.cancel()
         self.board_timer.cancel()
         self.kakao_timer.cancel()
         await super().close()

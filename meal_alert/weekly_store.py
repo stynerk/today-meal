@@ -1,6 +1,7 @@
 """SQLite persistence for weekly drafts, approvals, and question delivery."""
 
 import json
+import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -681,7 +682,9 @@ class WeeklyStore:
                 lease,
             )
 
-    def finish_question(self, question: WeeklyQuestion, succeeded: bool) -> None:
+    def finish_question(
+        self, question: WeeklyQuestion, succeeded: bool, *, retrying: bool = False
+    ) -> None:
         with self.store.transaction(write=True) as db:
             db.execute(
                 """
@@ -689,12 +692,12 @@ class WeeklyStore:
                 WHERE start = ? AND status = 'generating' AND lease_until = ?
                 """,
                 (
-                    "done" if succeeded else "failed",
+                    "done" if succeeded else ("retrying" if retrying else "failed"),
                     question.start.isoformat(),
                     question.lease_until,
                 ),
             )
-            if not succeeded:
+            if not succeeded and not retrying:
                 self.store._log(
                     db,
                     f"{question.start}:week",
@@ -704,6 +707,21 @@ class WeeklyStore:
                         "reason": "주간 계획을 검증하지 못했어요.",
                     },
                 )
+
+    @staticmethod
+    def finish_model_retry(db: sqlite3.Connection, start: str, *, ok: bool) -> None:
+        db.execute(
+            """
+            UPDATE weekly_questions SET status = ?
+            WHERE start = ? AND status IN ('generating', 'retrying')
+            """,
+            ("done" if ok else "failed", start),
+        )
+
+    def queue_model_failure(
+        self, db: sqlite3.Connection, key: str, notice: str
+    ) -> None:
+        self._outbox(db, f"model-failure:{key}", notice)
 
     def take_notice(self) -> tuple[int, str] | None:
         with self.store.transaction(write=True) as db:

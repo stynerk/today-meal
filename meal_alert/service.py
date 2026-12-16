@@ -23,6 +23,8 @@ from .domain import (
 )
 from .household_updates import AWAY, classify
 from .kakao_notices import RECIPIENTS, KakaoNotices, Recipient
+from .model_failures import FailureKind, ModelCallError
+from .model_retries import ModelRetries
 from .notion_board import NotionBoardError
 from .state import Action, Store
 from .weekly_changes import (
@@ -37,6 +39,7 @@ from .weekly_store import WeeklyStateChanged, WeeklyStore
 
 log = logging.getLogger(__name__)
 ModelFactory = Callable[[MealEvent, bool], BaseChatModel]
+WEEKLY_FAILURE_NOTICE = "주간 식단 계획을 만들지 못했어요."
 
 
 class ProposalUnavailable(Exception):
@@ -143,6 +146,7 @@ class MealService:
         board: BoardClient | None = None,
         board_members: Iterable[str] = (),
         kakao: KakaoNotices | None = None,
+        retry_clock: Callable[[], datetime] | None = None,
     ):
         self.store = store
         self.household_path = household_path
@@ -152,6 +156,9 @@ class MealService:
         self.weekly = WeeklyStore(store)
         self.board = BoardService(store, board, board_members) if board else None
         self.kakao = kakao
+        self.model_retries = ModelRetries(store)
+        self.retry_clock = retry_clock or (lambda: datetime.now(KST))
+        self.retry_model_failures = mode == "live" or retry_clock is not None
 
     def household(self) -> Household:
         return Household.model_validate_json(
@@ -161,6 +168,20 @@ class MealService:
     def scheduled(self, event: MealEvent) -> bool:
         if not self.store.claim_slot(event, mode=self.mode):
             return False
+        try:
+            return self._scheduled(
+                event, propagate_model_failure=self.retry_model_failures
+            )
+        except ModelCallError as exc:
+            self.model_retries.schedule(
+                event.key,
+                {"meal": event.model_dump(mode="json")},
+                exc.kind,
+                self.retry_clock(),
+            )
+            return False
+
+    def _scheduled(self, event: MealEvent, *, propagate_model_failure: bool) -> bool:
         if self.board and (reason := self.board.hold_reason(event)):
             self.store.log(event.key, "held", source="board", reason=reason)
             return False
@@ -227,7 +248,7 @@ class MealService:
             if planned.backup:
                 payload["breakfast_backup"] = planned.backup
             return self.store.publish(event, payload)
-        return self._prepare(event)
+        return self._prepare(event, propagate_model_failure=propagate_model_failure)
 
     def queue_breakfast_reminder(
         self, when: datetime, *, unavailable: str | None = None
@@ -423,22 +444,142 @@ class MealService:
         )
         return ident, plan
 
+    def generate_weekly_event(
+        self,
+        start: date,
+        fixed: dict[str, str],
+        *,
+        excluded: dict[str, str] | None = None,
+        today: date | None = None,
+    ) -> tuple[tuple[int, WeeklyPlan] | None, datetime | None]:
+        key = f"{start}:week"
+        if self.model_retries.state(key) == "done":
+            return self.weekly.pending(start), None
+        lease = self.model_retries.begin_week(key, self.retry_clock())
+        if lease is None:
+            return None, self.model_retries.pending_at(key)
+        try:
+            existing = self.weekly.pending(start)
+            return self.create_weekly_draft(
+                start, fixed, excluded=excluded, today=today
+            ), None
+        except ModelCallError as exc:
+            due_at = self.model_retries.schedule(
+                key,
+                {
+                    "start": start.isoformat(),
+                    "fixed": fixed,
+                    "excluded": excluded or {},
+                    "previous_draft_id": existing[0] if existing is not None else None,
+                },
+                exc.kind,
+                self.retry_clock(),
+            )
+            return None, due_at
+        finally:
+            self.model_retries.end_week_start(key, lease)
+
     def advance_weekly(self, now: datetime) -> None:
         self.weekly.ask_sunday(now)
         question = self.weekly.take_question(now)
         if question is None:
             return
         succeeded = False
+        state = None
         try:
-            self.create_weekly_draft(
+            result, _ = self.generate_weekly_event(
                 question.start,
                 question.fixed,
                 excluded=question.excluded,
                 today=now.date(),
             )
-            succeeded = True
+            state = self.model_retries.state(f"{question.start}:week")
+            succeeded = result is not None or state == "done"
         finally:
-            self.weekly.finish_question(question, succeeded)
+            if state != "initial":
+                self.weekly.finish_question(
+                    question,
+                    succeeded,
+                    retrying=state in ("pending", "running", "recovering"),
+                )
+
+    def run_model_retry(
+        self, now: datetime, *, key: str | None = None
+    ) -> tuple[int, WeeklyPlan] | None:
+        retry = self.model_retries.claim(now, key)
+        if retry is None:
+            return None
+        kind: FailureKind | None = None
+        result = None
+        event = (
+            MealEvent.model_validate(retry.payload["meal"])
+            if "meal" in retry.payload
+            else None
+        )
+        start = date.fromisoformat(retry.payload["start"]) if event is None else None
+        today = now.astimezone(KST).date()
+        expired = (
+            event.scheduled_at.astimezone(KST).date() != today
+            if event
+            else start is not None and today >= start + timedelta(days=7)
+        )
+        if not expired:
+            try:
+                if retry.interrupted:
+                    if event is not None:
+                        completed = (
+                            self.store.latest_proposal_state(event.key) is not None
+                        )
+                    else:
+                        assert start is not None
+                        result = self.weekly.pending(start)
+                        completed = result is not None and result[
+                            0
+                        ] != retry.payload.get("previous_draft_id")
+                        if not completed:
+                            result = None
+                    kind = None if completed else "interrupted"
+                elif event is not None:
+                    self._scheduled(event, propagate_model_failure=True)
+                else:
+                    assert start is not None
+                    result = self.create_weekly_draft(
+                        start,
+                        retry.payload["fixed"],
+                        excluded=retry.payload["excluded"],
+                        today=today,
+                    )
+            except ModelCallError as exc:
+                kind = exc.kind
+            except Exception:  # noqa: BLE001 — do not log exceptions from a consumed retry.
+                kind = "other"
+
+        notice = self.model_failure_notice(event) if kind else ""
+        with self.store.transaction(write=True) as db:
+            if not self.model_retries.finish(db, retry, kind, expired=expired):
+                return None
+            if start is not None:
+                self.weekly.finish_model_retry(
+                    db, start.isoformat(), ok=not (kind or expired)
+                )
+            if notice:
+                self.weekly.queue_model_failure(db, retry.key, notice)
+                if self.kakao:
+                    self.kakao.queue_model_failure(
+                        db, retry.key, notice, self.retry_clock()
+                    )
+        return result
+
+    def model_failure_notice(self, event: MealEvent | None) -> str:
+        if event is None:
+            return WEEKLY_FAILURE_NOTICE
+        planned = self.weekly.meal_for(event.meal_date, event.meal)
+        label = "아침" if event.meal == "breakfast" else "저녁"
+        notice = f"{event.scheduled_at.astimezone(KST):%H:%M} [{label}] 제안을 못 만들었어요."
+        if planned and planned.menu:
+            menu = " ".join(planned.menu.split())
+            notice += f" 계획 메뉴: [{label}] {menu}"
+        return notice
 
     def weekly_text(self, message_id: int, text: str, now: datetime) -> str | None:
         today = now.date()
@@ -640,6 +781,7 @@ class MealService:
         replacing: int | None = None,
         message_id: int | None = None,
         correction: MealCorrection | None = None,
+        propagate_model_failure: bool = False,
     ) -> bool:
         try:
             updates = self.store.household_updates()
@@ -708,7 +850,12 @@ class MealService:
                 }
                 if candidate and normalized(candidate) not in known:
                     payload["preference"] = candidate
-        except Exception as exc:  # noqa: BLE001 — abort unexpected model/tool failures without exposing provider output.
+        except Exception as exc:
+            if propagate_model_failure:
+                if isinstance(exc, ModelCallError):
+                    raise
+                if isinstance(exc, DecisionError):
+                    raise ModelCallError("other") from None
             reason = (
                 str(exc)
                 if isinstance(exc, DecisionError)

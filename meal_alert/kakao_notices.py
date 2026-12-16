@@ -174,6 +174,7 @@ def meal_key(event_key: str, at: datetime) -> str:
 @dataclass(frozen=True)
 class KakaoFailure:
     stage: Literal["send", "refresh"]
+    discord_fallback: bool = True
 
     @property
     def discord_text(self) -> str:
@@ -261,6 +262,18 @@ class KakaoNotices:
             RECIPIENTS,
             None,
             approved_at + timedelta(minutes=30),
+        )
+
+    def queue_model_failure(
+        self, db: sqlite3.Connection, key: str, notice: str, queued_at: datetime
+    ) -> None:
+        self._queue(
+            db,
+            f"{key}:model-failure:kakao",
+            [KakaoPart(notice)],
+            ("owner",),
+            "실패 안내는 본인에게만 보내요.",
+            queued_at.astimezone(KST) + timedelta(minutes=30),
         )
 
     def queue_meal(
@@ -354,7 +367,10 @@ class KakaoNotices:
                     sender(text, self.board_url, recipes)
                     sent.append(text)
             except KakaoError as exc:
-                result = KakaoFailure(exc.stage)
+                result = KakaoFailure(
+                    exc.stage,
+                    discord_fallback=not row["event"].endswith(":model-failure:kakao"),
+                )
         with self.store.transaction(write=True) as db:
             db.execute(
                 "UPDATE kakao_outbox SET state = ? WHERE id = ?",

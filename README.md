@@ -206,3 +206,13 @@ kakao_replay_dir=$(mktemp -d)
 .venv/bin/python -m meal_alert kakao-replay --data-dir "$(mktemp -d)" --failure send
 .venv/bin/python -m meal_alert kakao-replay --data-dir "$(mktemp -d)" --failure refresh
 ```
+
+## 12. 모델 호출 실패 재생
+
+모델 호출에 실패하면 이벤트별로 90초 뒤 한 번만 다시 시도합니다. 두 번 모두 실패하면 Discord와 설정된 본인 카카오에 한 줄로 알립니다. 문제 종류만 판단 기록에 남깁니다. 카카오 발송 실패는 판단 기록에 남고 Discord 안내는 한 번만 보냅니다. Gemini는 SDK 요청 횟수를 1회, OpenAI·Anthropic은 SDK 재시도 횟수를 0회로 설정합니다.
+
+```sh
+.venv/bin/python -m meal_alert model-failure-replay --scope meal --scenario recovered --data-dir "$(mktemp -d)"
+.venv/bin/python -m meal_alert model-failure-replay --scope week --scenario failed --data-dir "$(mktemp -d)"
+.venv/bin/python -m meal_alert model-failure-replay --scope meal --scenario kakao-failed --data-dir "$(mktemp -d)"
+```

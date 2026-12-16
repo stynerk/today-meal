@@ -6,6 +6,7 @@ import os
 import sqlite3
 from datetime import date, datetime
 from pathlib import Path
+from time import sleep
 from typing import Any
 
 import discord
@@ -30,7 +31,8 @@ from .replay import (
 from .replay_board import run_board_replay
 from .replay_household import HOUSEHOLD_SCENARIO, run_household_replay
 from .replay_kakao import run_kakao_replay
-from .service import MealService
+from .replay_model_failure import run_model_failure_replay
+from .service import WEEKLY_FAILURE_NOTICE, MealService
 from .state import Store
 from .trial_draft import trial_draft
 from .weekly_changes import WeeklyChangeError, propose_weekly_change, shopping_changes
@@ -75,6 +77,11 @@ def configured_model() -> str:
     if not os.environ.get(key, "").strip():
         raise ConfigurationError(f"모델 인증 환경변수 없음: {key}")
     return model
+
+
+def initial_model_attempts(name: str) -> int:
+    # Gemini's SDK counts the initial attempt, unlike OpenAI and Anthropic.
+    return 1 if name.startswith("google_genai:") else 0
 
 
 def config() -> tuple[str, int, int, str]:
@@ -237,10 +244,21 @@ def run_weekly_plan(args: argparse.Namespace, data_dir: Path) -> int:
     else:
         household = read_household(data_dir)
         board = configured_board()
-        model = init_chat_model(configured_model(), timeout=120, max_retries=1)
+        name = configured_model()
+        model = init_chat_model(
+            name, timeout=120, max_retries=initial_model_attempts(name)
+        )
         database = "meal-alert.sqlite3"
     store = Store(external_path(data_dir / database))
     mode = "replay" if args.replay else "live"
+    kakao = None
+    if not args.replay:
+        try:
+            if parameters := configured_kakao(board):
+                sender, board_url = parameters
+                kakao = KakaoNotices(store, board_url, sender.send)
+        except ConfigurationError:
+            pass  # The daemon reports optional Kakao misconfiguration on Discord.
     service = MealService(
         store,
         household,
@@ -248,9 +266,24 @@ def run_weekly_plan(args: argparse.Namespace, data_dir: Path) -> int:
         mode=mode,
         board=board,
         board_members=os.environ.get("NOTION_BOARD_MEMBER_IDS", "").split(","),
+        kakao=kakao,
     )
     try:
-        draft_id, plan = service.create_weekly_draft(args.start, fixed)
+        result, due_at = service.generate_weekly_event(args.start, fixed)
+        if due_at is not None:
+            sleep(max(0, (due_at - service.retry_clock()).total_seconds()))
+            result = service.run_model_retry(
+                service.retry_clock(), key=f"{args.start}:week"
+            )
+        if result is None:
+            state = service.model_retries.state(f"{args.start}:week")
+            if state in ("initial", "pending", "running", "recovering"):
+                print("주간 계획 재시도가 이미 예약됐어요.")
+                return 0
+            result = service.weekly.pending(args.start) if state == "done" else None
+        if result is None:
+            raise ConfigurationError(WEEKLY_FAILURE_NOTICE)
+        draft_id, plan = result
     except DecisionError as exc:
         raise ConfigurationError(str(exc)) from exc
     if args.replay:
@@ -356,6 +389,14 @@ def parse_args() -> argparse.Namespace:
     )
     kakao.add_argument("--data-dir", type=Path, required=True)
     kakao.add_argument("--failure", choices=("send", "refresh"))
+    retry = commands.add_parser(
+        "model-failure-replay", help="모델 호출 실패와 90초 후 재시도를 가상으로 재생"
+    )
+    retry.add_argument("--data-dir", type=Path, required=True)
+    retry.add_argument("--scope", choices=("meal", "week"), required=True)
+    retry.add_argument(
+        "--scenario", choices=("recovered", "failed", "kakao-failed"), required=True
+    )
     return parser.parse_args()
 
 
@@ -394,6 +435,14 @@ def main() -> int:
             data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             return run_board_replay(
                 Store(external_path(data_dir / "replay.sqlite3")), SAMPLE
+            )
+        if args.command == "model-failure-replay":
+            data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            return run_model_failure_replay(
+                Store(external_path(data_dir / "replay.sqlite3")),
+                SAMPLE,
+                args.scope,
+                args.scenario,
             )
         if args.command == "kakao-replay":
             data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -441,7 +490,9 @@ def main() -> int:
                 "로컬 입력과 필수 환경변수를 확인했습니다. Discord·모델 연결은 확인하지 않았습니다."
             )
             return 0
-        model = init_chat_model(model_name, timeout=120, max_retries=1)
+        model = init_chat_model(
+            model_name, timeout=120, max_retries=initial_model_attempts(model_name)
+        )
         store = Store(external_path(data_dir / "meal-alert.sqlite3"))
         kakao = None
         if kakao_config:
