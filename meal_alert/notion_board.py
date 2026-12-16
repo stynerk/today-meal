@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from threading import Lock
@@ -13,6 +13,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import UUID
 
 from .domain import normalized
+from .recipe_links import recipe_url
 from .weekly_plan import PlannedMeal, WeeklyPlan
 
 NOTION_API = "https://api.notion.com/v1"
@@ -23,6 +24,7 @@ OWNER_LABELS = {"미정", "배우자", "H" + "J"}
 STATUS_LABELS = {"계획", "확정", "변경", "외식"}
 REACTION_LABELS = {"잘 먹음", "조금 먹음", "안 먹음"}
 REQUEST_INTERVAL = 0.35
+OPTIONAL_COLUMNS = {"레시피": "url", "살 재료": "rich_text"}
 PRIVATE_REFERENCE = re.compile(
     r"@|https?\s*[:：]|www\.|\b(?:discord\.gg|discord(?:app)?\.com)\b|"
     r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|"
@@ -58,6 +60,8 @@ class BoardRow:
     comments: tuple[BoardComment, ...] = ()
     minutes: int | None = None
     steps: str = ""
+    recipe_link: str | None = None
+    shopping_items: str | None = None
 
 
 @dataclass(frozen=True)
@@ -66,13 +70,23 @@ class PublishMeal:
     minutes: int | None
     steps: str
     status: str
+    recipe_link: str | None
+    shopping_items: str
 
-    def properties(self) -> dict[str, Any]:
+    def optional_properties(self, columns: set[str]) -> dict[str, Any]:
+        values = {
+            "레시피": {"url": self.recipe_link},
+            "살 재료": {"rich_text": rich_text(self.shopping_items)},
+        }
+        return {key: value for key, value in values.items() if key in columns}
+
+    def properties(self, columns: set[str]) -> dict[str, Any]:
         return {
             "메뉴": {"title": rich_text(self.menu)},
             "조리 시간": {"number": self.minutes},
             "조리 순서": {"rich_text": rich_text(self.steps)},
             "상태": {"select": {"name": self.status}},
+            **self.optional_properties(columns),
         }
 
     def matches_recipe(self, row: BoardRow) -> bool:
@@ -132,6 +146,8 @@ def read_row(page: dict[str, Any]) -> BoardRow | None:
         if (reaction := select(properties, f"{child} 반응")) in REACTION_LABELS
     }
     minutes = property_value(properties, "조리 시간", "number")
+    recipe = properties.get("레시피", {})
+    shopping_items = properties.get("살 재료", {}).get("rich_text")
     return BoardRow(
         key=f"{day}:{meal}",
         page_id=notion_id(page["id"]),
@@ -142,6 +158,10 @@ def read_row(page: dict[str, Any]) -> BoardRow | None:
         shopping=property_value(properties, "장보기", "checkbox") is True,
         minutes=minutes if type(minutes) is int else None,
         steps=plain_text(property_value(properties, "조리 순서", "rich_text")),
+        recipe_link=(recipe.get("url") or "") if "url" in recipe else None,
+        shopping_items=plain_text(shopping_items)
+        if isinstance(shopping_items, list)
+        else None,
     )
 
 
@@ -269,53 +289,99 @@ class NotionBoard:
             raise NotionBoardError("노션 댓글 응답을 확인해 주세요.") from None
         return result
 
-    def _publish_meal(self, meal: PlannedMeal) -> PublishMeal:
+    def _publish_meal(self, meal: PlannedMeal, shopping_items: str = "") -> PublishMeal:
         proposal = meal.proposal
         eating_out = meal.skip_reason == "외식 일정"
         menu = meal.menu or ("외식" if eating_out else "이미 정한 끼니")
         steps = list(proposal.steps) if proposal is not None else []
         if meal.backup:
             steps.append(f"늦잠 세트(2분) · {', '.join(meal.backup)}")
-        values = [menu, *steps]
+        values = [menu, *steps, shopping_items]
         if any(
             PRIVATE_REFERENCE.search(value)
             or any(term in normalized(value) for term in self._private_terms)
             or any(ord(char) < 32 for char in value)
             for value in values
         ):
-            raise NotionBoardError("공개 보드에 올릴 메뉴와 조리 순서를 확인해 주세요.")
+            raise NotionBoardError(
+                "공개 보드에 올릴 메뉴, 조리 순서와 재료를 확인해 주세요."
+            )
         return PublishMeal(
             menu,
             proposal.minutes if proposal is not None else None,
             "\n".join(steps),
             "외식" if eating_out else "계획" if proposal is not None else "확정",
+            recipe_url(meal.menu) if meal.menu else None,
+            shopping_items,
         )
 
+    def _optional_columns(self) -> set[str]:
+        try:
+            source = self._request("GET", f"/data_sources/{self.data_source_id}")
+        except NotionBoardError:
+            # The existing page fields can still be published without schema discovery.
+            return set()
+        properties = source.get("properties")
+        if not isinstance(properties, dict):
+            return set()
+        return {
+            name
+            for name, kind in OPTIONAL_COLUMNS.items()
+            if isinstance(properties.get(name), dict)
+            and properties[name].get("type") == kind
+        }
+
     def sync_plan(
-        self, plan: WeeklyPlan, *, previous: WeeklyPlan | None = None
+        self,
+        plan: WeeklyPlan,
+        *,
+        previous: WeeklyPlan | None = None,
+        shopping: Mapping[str, str] | None = None,
     ) -> None:
         # Validate the whole batch before the first write. Fetch remote rows again on
         # every invocation so a successful create followed by a timeout is not repeated.
-        meals = [(meal, self._publish_meal(meal)) for meal in plan.meals]
+        shopping = shopping or {}
+        meals = [
+            (meal, self._publish_meal(meal, shopping.get(meal.key, "")))
+            for meal in plan.meals
+        ]
         with self._publish_lock:
             rows = list(self._rows(plan.start, plan.start + timedelta(days=6)))
             by_key = {row.key: row for row in rows}
             if len(by_key) != len(rows):
                 raise NotionBoardError("노션 보드에 같은 날짜와 끼니가 두 줄 있어요.")
+            columns = self._optional_columns()
             for meal, publish in meals:
                 row = by_key.get(meal.key)
                 if row is None:
-                    self._create(meal, publish)
+                    self._create(meal, publish, columns)
                     continue
                 baseline = previous.meal_for(meal.day, meal.meal) if previous else None
-                if baseline is None or row.status == "외식" or row.shopping:
+                if row.status == "외식":
+                    continue
+                if publish.matches_recipe(row):
+                    missing = set()
+                    if row.recipe_link == "" and publish.recipe_link:
+                        missing.add("레시피")
+                    if (
+                        meal.key in shopping
+                        and row.shopping_items is not None
+                        and row.shopping_items != publish.shopping_items
+                        and not row.shopping
+                    ):
+                        missing.add("살 재료")
+                    if properties := publish.optional_properties(columns & missing):
+                        self._request(
+                            "PATCH", f"/pages/{row.page_id}", {"properties": properties}
+                        )
+                if baseline is None or row.shopping:
                     continue
                 before = self._publish_meal(baseline)
                 status_matches = row.status == before.status or (
                     row.status == "변경" and before.status == "계획"
                 )
                 if (
-                    publish == before
+                    baseline == meal
                     or not status_matches
                     or not before.matches_recipe(row)
                 ):
@@ -329,11 +395,13 @@ class NotionBoard:
                     self._request(
                         "PATCH",
                         f"/pages/{row.page_id}",
-                        {"properties": updated.properties()},
+                        {"properties": updated.properties(columns)},
                     )
 
-    def _create(self, meal: PlannedMeal, publish: PublishMeal) -> None:
-        properties = publish.properties()
+    def _create(
+        self, meal: PlannedMeal, publish: PublishMeal, columns: set[str]
+    ) -> None:
+        properties = publish.properties(columns)
         properties.update(
             {
                 "날짜": {"date": {"start": meal.day.isoformat()}},

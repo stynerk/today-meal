@@ -7,7 +7,7 @@ from typing import Literal
 
 from .domain import KST
 from .kakao_notices import KakaoFailure, KakaoNotices
-from .kakao_self import KakaoError
+from .kakao_self import KakaoError, RecipeButtons
 from .replay_board import ReplayBoard
 from .service import MealService
 from .state import Store
@@ -24,15 +24,19 @@ def run_kakao_replay(
     board = ReplayBoard()
     fail_at_next: Literal["send", "refresh"] | None = None
 
-    def send_hj(text: str, url: str) -> None:
+    def send_hj(text: str, url: str, recipes: RecipeButtons) -> None:
         nonlocal fail_at_next
         if fail_at_next is not None:
             stage, fail_at_next = fail_at_next, None
             raise KakaoError(stage)
         print(f"가상 카카오 · 본인\n{text}\n보드 {url}")
+        for label, recipe in recipes:
+            print(f"{label} {recipe}")
 
-    def send_spouse(text: str, url: str) -> None:
+    def send_spouse(text: str, url: str, recipes: RecipeButtons) -> None:
         print(f"가상 카카오 · 배우자\n{text}\n보드 {url}")
+        for label, recipe in recipes:
+            print(f"{label} {recipe}")
 
     kakao = KakaoNotices(store, REPLAY_BOARD_URL, send_hj, replay_spouse=send_spouse)
     service = MealService(

@@ -5,6 +5,7 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
 from meal_alert.notion_board import NotionBoard, NotionBoardError, rich_text
+from meal_alert.recipe_links import recipe_url
 from meal_alert.weekly_plan import generate_weekly_plan, replay_weekly_model
 
 START = date(2026, 12, 17)
@@ -20,9 +21,15 @@ class FakeNotion:
         self.calls = []
         self.lose_first_write_response = False
         self.fail_read = False
+        self.fail_schema_read = False
+        self.schema = {}
 
     def __call__(self, method, path, body):
         self.calls.append((method, path, copy.deepcopy(body)))
+        if method == "GET" and path == f"/data_sources/{SOURCE}":
+            if self.fail_schema_read:
+                raise TimeoutError("private response from upstream")
+            return {"properties": self.schema}
         if method == "POST" and path == f"/data_sources/{SOURCE}/query":
             if self.fail_read:
                 raise TimeoutError("private response from upstream")
@@ -149,6 +156,60 @@ class NotionBoardTests(unittest.TestCase):
         self.board.sync_plan(plan)
         self.assertEqual(len(self.transport.writes), 14)
         self.assertEqual(len(self.transport.rows), 14)
+
+    def test_optional_columns_are_written_for_creates_and_replans(self):
+        self.transport.schema = {
+            "레시피": {"type": "url"},
+            "살 재료": {"type": "rich_text"},
+        }
+        original = week()
+        self.board.sync_plan(original, shopping={SLOT: "두부 1모, 쌀 양 확인 필요"})
+        properties = self.transport.rows[1]["properties"]
+        self.assertEqual(properties["레시피"]["url"], recipe_url("두부 밥"))
+        self.assertEqual(
+            properties["살 재료"], {"rich_text": rich_text("두부 1모, 쌀 양 확인 필요")}
+        )
+        changed = week({SLOT: "유부초밥"})
+        self.board.sync_plan(changed, previous=original)
+        updated = self.transport.writes[-1][2]["properties"]
+        self.assertEqual(updated["레시피"], {"url": recipe_url("유부초밥")})
+        self.assertEqual(updated["살 재료"], {"rich_text": []})
+
+    def test_missing_wrong_type_or_unavailable_schema_keeps_core_writes(self):
+        self.transport.schema = {"레시피": {"type": "rich_text"}}
+        self.board.sync_plan(week())
+        self.assertEqual(len(self.transport.writes), 14)
+        for _, _, body in self.transport.writes:
+            self.assertNotIn("레시피", body["properties"])
+            self.assertNotIn("살 재료", body["properties"])
+        other = FakeNotion()
+        other.fail_schema_read = True
+        board = NotionBoard("", SOURCE, transport=other)
+        board.sync_plan(week())
+        self.assertEqual(len(other.writes), 14)
+
+    def test_backfill_only_empty_optional_fields_for_unchanged_plan(self):
+        plan = week()
+        self.board.sync_plan(plan)
+        self.transport.schema = {
+            "레시피": {"type": "url"},
+            "살 재료": {"type": "rich_text"},
+        }
+        properties = self.transport.rows[1]["properties"]
+        properties.update(
+            {
+                "레시피": {"url": "https://example.org/recipe"},
+                "살 재료": {"rich_text": []},
+            }
+        )
+        self.board.sync_plan(plan, previous=plan, shopping={SLOT: "두부 1모"})
+        _, _, patched = self.transport.writes[-1]
+        self.assertEqual(
+            patched["properties"], {"살 재료": {"rich_text": rich_text("두부 1모")}}
+        )
+        self.assertEqual(properties["레시피"], {"url": "https://example.org/recipe"})
+        self.board.sync_plan(plan, previous=plan, shopping={SLOT: "두부 1모"})
+        self.assertEqual(len(self.transport.writes), 15)
 
     def test_replan_patches_own_fields_and_preserves_human_feedback(self):
         original = week()

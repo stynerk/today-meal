@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
+from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
 import discord
@@ -17,7 +18,7 @@ from langchain_core.messages import AIMessage
 from meal_alert.__main__ import SAMPLE, ConfigurationError, external_path
 from meal_alert.decision import ReplayModel, replay_model
 from meal_alert.delivery import DeliverySkipped, dispatch_pending
-from meal_alert.discord_bot import MealBot, MealButton, buttons_for
+from meal_alert.discord_bot import MealBot, MealButton, buttons_for, meal_recipe
 from meal_alert.domain import (
     KST,
     Household,
@@ -169,7 +170,7 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_approval_is_separate_message_and_idempotent(self):
         proposal, menu_message = await self.propose()
-        self.assertIn("12월 14일 저녁 · 감자 수프", self.delivered[-1][1])
+        self.assertIn("12월 14일 [저녁] 감자 수프", self.delivered[-1][1])
         self.assertFalse(self.service.action("approve", proposal, menu_message))
         self.assertEqual(self.store.shopping(), [])
         self.assertTrue(self.service.action("accept", proposal, menu_message))
@@ -220,7 +221,7 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_alternate_uses_history_and_rejects_previous_message(self):
         initial = await self.propose(TONIGHT)
-        self.assertIn("12월 15일 아침 · 배와 오트밀", self.delivered[-1][1])
+        self.assertIn("12월 15일 [아침] 배와 오트밀", self.delivered[-1][1])
         self.assertEqual(self.delivered[-1][0]["payload"]["minutes"], 10)
         self.assertTrue(
             await asyncio.to_thread(self.service.action, "alternate", *initial)
@@ -391,6 +392,10 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
                 ["이대로 할게요", "다른 메뉴", "오늘은 안 해요"],
             )
             self.assertIn("어젯밤 아침 제안", channel.send.call_args.args[0])
+            self.assertIn(
+                "[레시피 검색](<https://www.10000recipe.com/",
+                channel.send.call_args.args[0],
+            )
             self.assertTrue(self.service.action("accept", original[0], 1200))
             self.assertFalse(self.service.action("skip", *original))
 
@@ -458,7 +463,7 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(self.service.action("alternate", 1, 1200))
             await dispatch_pending(self.store, bot.send_meal)
             self.assertEqual(channel.send.await_count, 2)
-            self.assertIn("12월 15일 아침", channel.send.call_args.args[0])
+            self.assertIn("12월 15일 [아침]", channel.send.call_args.args[0])
 
     async def test_structured_proposal_without_read_cannot_send(self):
         dish = MealProposal(
@@ -588,6 +593,18 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
                 "발송하지 않았어요", self.store.audit()[-1]["details"]["reason"]
             )
             self.assertEqual(legacy_dinner.key, meal_event(tuesday).key)
+
+    async def test_long_discord_meal_keeps_recipe_as_link_button(self):
+        view = buttons_for(1, "menu")
+        content = "가" * 1900
+        menu = "한글 + & 메뉴" * 4
+        actual, updated = meal_recipe(content, menu, view)
+        self.assertEqual(actual, content)
+        self.assertIs(updated, view)
+        link = view.children[-1]
+        assert isinstance(link, discord.ui.Button) and link.url is not None
+        self.assertEqual(link.label, "레시피 검색")
+        self.assertEqual(parse_qs(urlsplit(link.url).query), {"q": [menu]})
 
     async def test_discord_buttons_and_user_channel_guards(self):
         view = buttons_for(1, "menu")

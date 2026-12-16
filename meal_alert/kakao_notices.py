@@ -3,20 +3,29 @@
 import json
 import sqlite3
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
 from time import monotonic
 from typing import Literal
 from urllib.parse import urlsplit
 
 from .domain import KST, Need
-from .kakao_self import KakaoError
+from .kakao_self import KakaoError, RecipeButtons
+from .recipe_links import recipe_url
 from .state import Store
+from .weekly_messages import (
+    date_heading,
+    meal_display_name,
+    plan_days,
+    shopping_by_meal,
+    shopping_item_label,
+    shopping_totals,
+)
 from .weekly_plan import PlannedMeal, WeeklyPlan
 
 Recipient = Literal["owner", "spouse"]
 RECIPIENTS: tuple[Recipient, ...] = ("owner", "spouse")
-Send = Callable[[str, str], None]
+Send = Callable[[str, str, RecipeButtons], None]
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS kakao_events (
     key TEXT PRIMARY KEY
@@ -48,19 +57,19 @@ def validate_board_url(value: str) -> str:
     return value
 
 
-def text_parts(lines: Sequence[str]) -> list[str]:
+def text_parts(lines: Sequence[str], *, limit: int = 200) -> list[str]:
     parts: list[str] = []
     message = ""
     length = 0
     for row in lines:
         # Keep complete lines together where possible. Discord accepts longer text than Kakao.
         line_length = len(row.encode("utf-16-le")) // 2
-        if message and length + 1 + line_length > 200:
+        if message and length + 1 + line_length > limit:
             parts.append(message)
             message, length = "", 0
         for char in ("\n" if message else "") + row:
             units = 2 if ord(char) > 0xFFFF else 1
-            if length + units > 200:
+            if length + units > limit:
                 parts.append(message)
                 message, length = "", 0
             message += char
@@ -70,17 +79,72 @@ def text_parts(lines: Sequence[str]) -> list[str]:
     return parts
 
 
-def weekly_text(plan: WeeklyPlan, needs: list[Need], today: date) -> list[str]:
+@dataclass(frozen=True)
+class KakaoPart:
+    text: str
+    recipes: RecipeButtons = ()
+
+
+def date_parts(
+    heading: str, lines: Sequence[str], recipes: RecipeButtons = ()
+) -> list[KakaoPart]:
+    limit = 200 - len(heading.encode("utf-16-le")) // 2 - 1
+    return [
+        KakaoPart(f"{heading}\n{part}", recipes if index == 0 else ())
+        for index, part in enumerate(text_parts(lines, limit=limit))
+    ]
+
+
+def weekly_parts(
+    plan: WeeklyPlan,
+    needs: list[Need],
+    today: date,
+    *,
+    confirm_needs: Sequence[Need] = (),
+) -> list[KakaoPart]:
     end = plan.start + timedelta(days=6)
-    lines = [f"주간 식단 승인 · {plan.start:%m-%d}~{end:%m-%d}"]
-    for meal in sorted(
-        plan.meals, key=lambda item: (item.day, item.meal != "breakfast")
-    ):
-        label = "아침" if meal.meal == "breakfast" else "저녁"
-        lines.append(f"{meal.day:%m-%d} {label} · {meal.menu or '건너뜀'}")
-    buys = [f"- {need.name}" for need in needs if need.needed_on <= today]
-    lines.extend(["오늘 살 것", *(buys or ["없어요"])])
-    return lines
+    by_meal = shopping_by_meal(plan, needs)
+    parts = [
+        KakaoPart(f"주간 식단 승인 · {date_heading(plan.start)} ~ {date_heading(end)}")
+    ]
+    for day, meals in plan_days(plan):
+        lines = []
+        shopping_lines = []
+        recipes = []
+        for meal in meals:
+            label = "아침" if meal.meal == "breakfast" else "저녁"
+            menu = meal_display_name(meal)
+            detail = (
+                f" · {meal.proposal.minutes}분"
+                if meal.proposal
+                else (" · 확정" if meal.fixed_menu else "")
+            )
+            lines.append(f"- [{label}] {menu}{detail}")
+            if meal.menu:
+                recipes.append((f"{label} 레시피", recipe_url(meal.menu)))
+            if groceries := by_meal.get(meal.key):
+                shopping_lines.extend(
+                    f"- [{label}] 살 재료 · {shopping_item_label(need)} · {need.needed_on:%m-%d}까지"
+                    for need in groceries
+                )
+        parts.extend(
+            date_parts(date_heading(day), [*lines, *shopping_lines], tuple(recipes))
+        )
+    totals = shopping_totals(needs, by_meal)
+    buys_today = [
+        shopping_item_label(need) for need in totals if need.needed_on <= today
+    ]
+    parts.extend(date_parts("오늘 살 것", [", ".join(buys_today) or "없어요"]))
+    parts.extend(
+        date_parts(
+            "한 번에 살 목록", [", ".join(map(shopping_item_label, totals)) or "없어요"]
+        )
+    )
+    if confirm_needs:
+        parts.extend(
+            date_parts("집에 있나요?", [", ".join(need.name for need in confirm_needs)])
+        )
+    return parts
 
 
 def meal_text(meal: PlannedMeal, at: datetime) -> list[str]:
@@ -89,10 +153,18 @@ def meal_text(meal: PlannedMeal, at: datetime) -> list[str]:
         raise ValueError("조리 정보가 담긴 승인 계획이 필요해요.")
     label = "아침" if meal.meal == "breakfast" else "저녁"
     return [
-        f"{meal.day:%m-%d} {label} · {proposal.menu}",
+        f"{date_heading(meal.day)} [{label}] {proposal.menu}",
         f"{at:%H:%M} 알림 · 조리 {proposal.minutes}분",
         *(f"{index}. {step}" for index, step in enumerate(proposal.steps, 1)),
     ]
+
+
+def meal_parts(meal: PlannedMeal, at: datetime) -> list[KakaoPart]:
+    lines = meal_text(meal, at)
+    assert meal.proposal is not None  # meal_text requires a proposal.
+    return date_parts(
+        lines[0], lines[1:], (("레시피", recipe_url(meal.proposal.menu)),)
+    )
 
 
 def meal_key(event_key: str, at: datetime) -> str:
@@ -129,7 +201,7 @@ class KakaoNotices:
         self,
         db: sqlite3.Connection,
         event: str,
-        lines: Sequence[str],
+        parts: Sequence[KakaoPart],
         recipients: tuple[Recipient, ...],
         reason: str | None,
         expires_at: datetime,
@@ -138,7 +210,6 @@ class KakaoNotices:
             "INSERT OR IGNORE INTO kakao_events VALUES (?)", (event,)
         ).rowcount:
             return
-        content = text_parts(lines)
         for recipient in RECIPIENTS:
             if recipient not in recipients:
                 self.store._log(
@@ -166,7 +237,9 @@ class KakaoNotices:
                     (
                         event,
                         recipient,
-                        json.dumps(content, ensure_ascii=False),
+                        json.dumps(
+                            [asdict(part) for part in parts], ensure_ascii=False
+                        ),
                         expires_at.isoformat(),
                     ),
                 )
@@ -178,11 +251,13 @@ class KakaoNotices:
         plan: WeeklyPlan,
         needs: list[Need],
         approved_at: datetime,
+        *,
+        confirm_needs: Sequence[Need] = (),
     ) -> None:
         self._queue(
             db,
             f"{plan.start}:week:{draft_id}:kakao",
-            weekly_text(plan, needs, approved_at.date()),
+            weekly_parts(plan, needs, approved_at.date(), confirm_needs=confirm_needs),
             RECIPIENTS,
             None,
             approved_at + timedelta(minutes=30),
@@ -200,7 +275,7 @@ class KakaoNotices:
             self._queue(
                 db,
                 meal_key(event_key, at),
-                meal_text(planned, at) if planned and recipients else [],
+                meal_parts(planned, at) if planned and recipients else [],
                 recipients,
                 reason,
                 at + timedelta(minutes=5),
@@ -269,8 +344,15 @@ class KakaoNotices:
                 for part in content:
                     if monotonic() >= deadline:
                         raise KakaoError("send")
-                    sender(part, self.board_url)
-                    sent.append(part)
+                    # Outbox entries created before recipe buttons used plain strings.
+                    text = part if isinstance(part, str) else part["text"]
+                    recipes = (
+                        ()
+                        if isinstance(part, str)
+                        else tuple(map(tuple, part["recipes"]))
+                    )
+                    sender(text, self.board_url, recipes)
+                    sent.append(text)
             except KakaoError as exc:
                 result = KakaoFailure(exc.stage)
         with self.store.transaction(write=True) as db:

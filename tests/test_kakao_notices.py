@@ -5,6 +5,7 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
+from urllib.parse import parse_qs, urlsplit
 
 from meal_alert.discord_bot import MealBot
 from meal_alert.domain import KST, MealEvent, Need
@@ -13,7 +14,7 @@ from meal_alert.kakao_notices import (
     KakaoNotices,
     text_parts,
     validate_board_url,
-    weekly_text,
+    weekly_parts,
 )
 from meal_alert.kakao_self import KakaoError
 from meal_alert.notion_board import BoardComment
@@ -93,12 +94,21 @@ class KakaoNoticeTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("오늘 살 것", text)
             self.assertEqual(
                 sum(
-                    " 아침 · " in row or " 저녁 · " in row for row in text.splitlines()
+                    row.startswith(("- [아침] ", "- [저녁] "))
+                    and "살 재료 ·" not in row
+                    for row in text.splitlines()
                 ),
                 14,
             )
             self.assertTrue(
                 all(call.args[1] == BOARD_URL for call in recipient.call_args_list)
+            )
+            buttons = [
+                button for call in recipient.call_args_list for button in call.args[2]
+            ]
+            self.assertEqual(len(buttons), 14)
+            self.assertEqual(
+                parse_qs(urlsplit(buttons[0][1]).query), {"q": ["달걀 토스트"]}
             )
         actions = [row for row in self.store.audit() if row["action"] == "kakao_sent"]
         self.assertEqual(
@@ -122,14 +132,25 @@ class KakaoNoticeTests(unittest.IsolatedAsyncioTestCase):
             if meal.proposal is not None
         ]
         modified = self.plan.model_copy(update={"meals": meals})
-        lines = weekly_text(modified, [Need(name="감자", needed_on=START)], START)
-        self.assertEqual("\n".join(text_parts(lines)), "\n".join(lines))
+        parts = weekly_parts(modified, [Need(name="감자", needed_on=START)], START)
+        lines = "\n".join(part.text for part in parts)
         self.assertTrue(
-            all(len(part.encode("utf-16-le")) // 2 <= 200 for part in text_parts(lines))
+            all(len(part.text.encode("utf-16-le")) // 2 <= 200 for part in parts)
         )
-        self.assertIn("- 감자", lines)
+        self.assertIn("살 재료 · 감자", lines)
+        self.assertTrue(all(len(part.recipes) <= 2 for part in parts))
+        self.assertTrue(
+            all(part.text.startswith("12-") for part in parts if part.recipes)
+        )
         long_step = "🥣" * 160
         self.assertEqual("".join(text_parts([long_step])), long_step)
+
+    def test_uncertain_items_only_appear_in_the_kakao_confirmation_group(self):
+        parts = weekly_parts(
+            self.plan, [], START, confirm_needs=[Need(name="브로콜리", needed_on=START)]
+        )
+        matching = [part.text for part in parts if "브로콜리" in part.text]
+        self.assertEqual(matching, ["집에 있나요?\n브로콜리"])
 
     def test_recomputes_assignee_at_each_slot_and_preserves_discord_hold(self):
         self.approve()
@@ -147,6 +168,8 @@ class KakaoNoticeTests(unittest.IsolatedAsyncioTestCase):
         self.hj.assert_called_once()
         self.spouse.assert_not_called()
         self.assertIn("22:00", self.hj.call_args.args[0])
+        self.assertIn("1. ", self.hj.call_args.args[0])
+        self.assertEqual(self.hj.call_args.args[2][0][0], "레시피")
         self.hj.reset_mock()
         self.board.rows[breakfast] = replace(self.board.rows[breakfast], owner="배우자")
         self.meals.queue_kakao_at(BREAKFAST)

@@ -1,4 +1,6 @@
+import json
 import unittest
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -24,6 +26,7 @@ class FakeBoard:
         self.rows: dict[str, BoardRow] = {}
         self.calls: list[tuple[date | None, date | None]] = []
         self.synced: list[tuple[WeeklyPlan, WeeklyPlan | None]] = []
+        self.shopping_updates: list[dict[str, str]] = []
         self.fail = False
 
     def read_board(
@@ -35,9 +38,14 @@ class FakeBoard:
         return list(self.rows.values())
 
     def sync_plan(
-        self, plan: WeeklyPlan, *, previous: WeeklyPlan | None = None
+        self,
+        plan: WeeklyPlan,
+        *,
+        previous: WeeklyPlan | None = None,
+        shopping: Mapping[str, str] | None = None,
     ) -> None:
         self.synced.append((plan, previous))
+        self.shopping_updates.append(dict(shopping or {}))
         for meal in plan.meals:
             self.rows.setdefault(
                 meal.key, BoardRow(meal.key, "opaque", meal.menu or "")
@@ -122,6 +130,57 @@ class BoardRuntimeTests(unittest.TestCase):
         )
         self.assertEqual(board_read["details"]["result"]["feedback_count"], 2)
         self.assertNotIn("안 먹었어", str(self.store.audit()))
+
+    def test_new_optional_columns_are_backfilled_on_an_already_synced_plan(self):
+        plan = self.approve_week()
+        self.board.poll(NOW)
+        self.assertEqual(len(self.client.synced), 1)
+        dinner = f"{START}:dinner"
+        self.assertTrue(self.client.shopping_updates[0][dinner])
+        self.client.rows[dinner] = replace(
+            self.client.rows[dinner], recipe_link="", shopping_items=""
+        )
+        self.board.poll(NOW + timedelta(minutes=5))
+        self.assertEqual(self.client.synced[1], (plan, plan))
+        self.assertEqual(
+            self.client.shopping_updates[0], self.client.shopping_updates[1]
+        )
+
+    def test_notion_shopping_publishes_only_the_filtered_draft_purchases(self):
+        household = self.store.path.with_name("board-household.json")
+        household.write_text(
+            json.dumps(
+                {
+                    "preferences": [],
+                    "pantry": {
+                        "confirmed": ["계란"],
+                        "uncertain": ["두부"],
+                        "freezer": ["감자"],
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.service.household_path = household
+        self.approve_week()
+        self.board.poll(NOW)
+        shown = "\n".join(self.client.shopping_updates[-1].values())
+        self.assertTrue(shown.strip())
+        for stocked in ("달걀", "두부", "감자", "밥"):
+            self.assertNotIn(stocked, shown)
+        self.assertEqual(self.client.shopping_updates[-1][f"{START}:dinner"], "")
+
+    def test_unclassified_legacy_plan_has_no_published_shopping(self):
+        self.approve_week()
+        with self.store.transaction(write=True) as db:
+            db.execute("UPDATE weekly_drafts SET confirm_needs = NULL")
+        self.board.poll(NOW)
+        self.assertEqual(len(self.client.rows), 14)
+        self.assertEqual(self.client.shopping_updates[-1], {})
+        dinner = f"{START}:dinner"
+        self.client.rows[dinner] = replace(self.client.rows[dinner], shopping=True)
+        self.board.poll(NOW + timedelta(minutes=5))
+        self.assertEqual(self.board.inventory(START), [])
 
     def test_comments_outage_and_snapshot_survive_restart(self):
         self.approve_week()

@@ -13,7 +13,7 @@ from meal_alert.weekly_store import WeeklyStore
 
 
 class WeeklyCliTests(unittest.TestCase):
-    def test_first_week_with_two_fixed_dinners_uses_deep_agents(self):
+    def test_first_week_with_fixed_breakfast_and_dinner_uses_deep_agents(self):
         with tempfile.TemporaryDirectory() as directory:
             output = io.StringIO()
             args = [
@@ -21,10 +21,10 @@ class WeeklyCliTests(unittest.TestCase):
                 "weekly-plan",
                 "--start",
                 "2026-12-17",
-                "--fixed-dinner",
+                "--fixed-breakfast",
                 "2026-12-17=유부초밥",
                 "--fixed-dinner",
-                "2026-12-19=짜장밥",
+                "2026-12-18=짜장밥",
                 "--data-dir",
                 directory,
                 "--replay",
@@ -32,9 +32,15 @@ class WeeklyCliTests(unittest.TestCase):
             with patch("sys.argv", args), redirect_stdout(output):
                 self.assertEqual(main(), 0)
             rows = output.getvalue().splitlines()
-            self.assertIn("| 2026-12-17 | 저녁 | 유부초밥 |  |", rows)
-            self.assertIn("| 2026-12-19 | 저녁 | 짜장밥 |  |", rows)
-            self.assertEqual(sum(row.startswith("| 2026-") for row in rows), 14)
+            self.assertTrue(
+                any(row.startswith("- [아침] 유부초밥 · 확정") for row in rows)
+            )
+            self.assertTrue(
+                any(row.startswith("- [저녁] 짜장밥 · 확정") for row in rows)
+            )
+            self.assertEqual(sum(row.startswith("- [") for row in rows), 14)
+            self.assertIn("**12-17(목)**", rows)
+            self.assertIn("**장보기 (메뉴별)**", rows)
             store = Store(Path(directory) / "replay.sqlite3")
             self.assertTrue(
                 any(
@@ -42,6 +48,30 @@ class WeeklyCliTests(unittest.TestCase):
                     for item in store.audit()
                 )
             )
+            with (
+                patch(
+                    "sys.argv",
+                    [
+                        "meal_alert",
+                        "weekly-resend",
+                        "--replay",
+                        "--data-dir",
+                        directory,
+                        "--draft-id",
+                        "1",
+                    ],
+                ),
+                redirect_stdout(io.StringIO()) as resend,
+            ):
+                self.assertEqual(main(), 0)
+                self.assertEqual(main(), 0)
+            self.assertIn("이미 등록", resend.getvalue())
+            weekly = WeeklyStore(store)
+            notice = weekly.take_notice()
+            assert notice is not None
+            self.assertIn("- [아침] 유부초밥 · 확정", notice[1])
+            self.assertIsNone(weekly.take_notice())
+            self.assertIsNone(weekly.meal_for(date(2026, 12, 17), "breakfast"))
 
     def test_manual_start_needs_model_config_but_no_discord_login(self):
         start = date(2026, 12, 17)

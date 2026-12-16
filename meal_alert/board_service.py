@@ -3,15 +3,16 @@
 import hashlib
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import date, datetime, timedelta
 from typing import Any, Protocol
 from uuid import UUID
 
-from .board_shopping import board_needs, shopping_name
-from .domain import KST, MealEvent, normalized
+from .board_shopping import shopping_name
+from .domain import KST, MealEvent, Need, normalized
 from .notion_board import BoardComment, BoardRow, NotionBoardError
 from .state import Store
+from .weekly_messages import shopping_by_meal, shopping_item_label
 from .weekly_plan import PlannedMeal, WeeklyPlan
 
 SCHEMA = """
@@ -60,7 +61,11 @@ class BoardClient(Protocol):
     ) -> list[BoardRow]: ...
 
     def sync_plan(
-        self, plan: WeeklyPlan, *, previous: WeeklyPlan | None = None
+        self,
+        plan: WeeklyPlan,
+        *,
+        previous: WeeklyPlan | None = None,
+        shopping: Mapping[str, str] | None = None,
     ) -> None: ...
 
 
@@ -126,22 +131,41 @@ class BoardService:
                 (today.isoformat(),),
             ).fetchall()
             all_meals = db.execute(
-                "SELECT slot, meal FROM weekly_meal_slots WHERE day >= ?",
+                "SELECT slot, meal, draft_id FROM weekly_meal_slots WHERE day >= ?",
                 ((today - timedelta(days=6)).isoformat(),),
             ).fetchall()
             bindings = {
                 row["start"]: (row["plan"], row["shopping"])
                 for row in db.execute("SELECT start, plan, shopping FROM board_sync")
             }
-            approved = [
-                row["display_name"]
+            approved = {
+                normalized(shopping_name(row["display_name"]))
                 for row in db.execute("SELECT display_name FROM weekly_purchases")
-            ]
+            }
+            draft_needs: dict[int, list[Need]] = {}
+            for row in db.execute(
+                """
+                SELECT DISTINCT d.id, d.needs FROM weekly_drafts d
+                JOIN weekly_meal_slots s ON s.draft_id = d.id
+                WHERE s.day >= ? AND d.confirm_needs IS NOT NULL
+                """,
+                ((today - timedelta(days=6)).isoformat(),),
+            ):
+                candidates = (
+                    Need.model_validate(item) for item in json.loads(row["needs"])
+                )
+                draft_needs[row["id"]] = [
+                    need
+                    for need in candidates
+                    if normalized(shopping_name(need.name)) not in approved
+                ]
         active = {
             row["slot"]: PlannedMeal.model_validate_json(row["meal"])
             for row in all_meals
         }
+        source_drafts = {row["slot"]: row["draft_id"] for row in all_meals}
         checked_slots = {row.key for row in rows if row.shopping}
+        rows_by_key = {row.key: row for row in rows}
         for draft in drafts:
             start = date.fromisoformat(draft["start"])
             meals = [
@@ -151,36 +175,63 @@ class BoardService:
             ]
             plan = WeeklyPlan(start=start, meals=meals)
             old, last_shopping = bindings.get(draft["start"], (None, "{}"))
-            if old == plan.model_dump_json():
-                continue
-            previous = WeeklyPlan.model_validate_json(old) if old else None
-            self.client.sync_plan(plan, previous=previous)
-            needs = {
-                (item.needed_on, normalized(item.name)): item.name
-                for item in board_needs(plan, approved)
+            plan_json = plan.model_dump_json()
+            grouped: dict[str, list[Need]] = {}
+            draft_ids = {source_drafts[meal.key] for meal in meals}
+            for draft_id in draft_ids & draft_needs.keys():
+                grouped.update(
+                    (slot, items)
+                    for slot, items in shopping_by_meal(
+                        plan, draft_needs[draft_id]
+                    ).items()
+                    if source_drafts[slot] == draft_id
+                )
+            shopping_text = {
+                meal.key: ", ".join(
+                    shopping_item_label(item) for item in grouped.get(meal.key, ())
+                )
+                for meal in meals
+                if source_drafts[meal.key] in draft_needs
             }
+            old_shopping = json.loads(last_shopping)
             shopping = {
-                meal.key: [
-                    needs[meal.day, key]
-                    for item in [
-                        *(meal.proposal.ingredients if meal.proposal else []),
-                        *meal.backup,
-                    ]
-                    if (meal.day, key := normalized(shopping_name(item))) in needs
-                ]
+                meal.key: (
+                    [item.name for item in grouped.get(meal.key, ())]
+                    if meal.key in shopping_text and meal.key not in checked_slots
+                    else old_shopping.get(meal.key, [])
+                )
                 for meal in meals
                 if meal.proposal is not None
             }
-            old_shopping = json.loads(last_shopping)
-            for slot in checked_slots & shopping.keys():
-                shopping[slot] = old_shopping.get(slot, [])
+            same_projection = old == plan_json and old_shopping == shopping
+            needs_backfill = any(
+                (row := rows_by_key.get(meal.key)) is not None
+                and row.menu == meal.menu
+                and row.status != "외식"
+                and (
+                    row.recipe_link == ""
+                    or (
+                        row.shopping_items is not None
+                        and not row.shopping
+                        and meal.key in shopping_text
+                        and row.shopping_items != shopping_text[meal.key]
+                    )
+                )
+                for meal in meals
+            )
+            if same_projection and not needs_backfill:
+                continue
+            previous = WeeklyPlan.model_validate_json(old) if old else None
+            self.client.sync_plan(plan, previous=previous, shopping=shopping_text)
+            if same_projection:
+                continue
             with self.store.transaction(write=True) as db:
                 db.execute(
                     """
                     INSERT INTO board_sync VALUES (?, ?, ?)
                     ON CONFLICT(start) DO UPDATE SET plan = excluded.plan, shopping = excluded.shopping
                     """,
-                    (draft["start"], plan.model_dump_json(), json.dumps(shopping)),
+                    (draft["start"], plan_json, json.dumps(shopping)),
                 )
 
     def poll(self, now: datetime) -> None:

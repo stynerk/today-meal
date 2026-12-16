@@ -139,18 +139,23 @@ done
 
 ## 9. 첫 주간 계획과 변경 재생
 
-운영 호스트에서 모델과 `MEAL_DATA_DIR`을 설정한 뒤 이 한 줄을 실행합니다. 12-17~12-23의 계획에 12-17 저녁 유부초밥과 12-19 저녁 짜장밥이 고정됩니다.
+운영 호스트에서 모델과 `MEAL_DATA_DIR`을 설정한 뒤 이 한 줄을 실행합니다. 12-17~12-23의 계획에 12-17 아침 유부초밥과 12-18 저녁 짜장밥이 고정됩니다.
 
 ```sh
-.venv/bin/python -m meal_alert weekly-plan --start 2026-12-17 --fixed-dinner '2026-12-17=유부초밥' --fixed-dinner '2026-12-19=짜장밥' --data-dir "$MEAL_DATA_DIR"
+.venv/bin/python -m meal_alert weekly-plan --start 2026-12-17 --fixed-breakfast '2026-12-17=유부초밥' --fixed-dinner '2026-12-18=짜장밥' --data-dir "$MEAL_DATA_DIR"
 ```
 
 다음 Discord 확인에서 `주간 계획 승인 <번호>`와 `주간 장보기 승인 <번호>`를 각각 보냅니다. 계획을 승인하면 끼니 알림에 반영되고, 장보기를 승인한 품목은 재고로 계산합니다. 일요일 21:00에 묻는 질문에 답이 없으면 21:30에 초안을 준비합니다.
 
+- Discord 주간 알림은 날짜별 메뉴와 레시피 검색 링크, 메뉴별 장보기와 합친 목록을 보여 줍니다. 저장된 수량이 없으면 양 확인이 필요하다고 표시합니다.
+- 확인한 냉장·냉동 재료와 기본 양념·주식은 구매 후보에서 제외합니다. `pantry.staples`로 기본 목록을 바꾸고, `pantry.confirmed_on`에 재료별 확인 날짜를 기록할 수 있습니다. 추정 재고와 7일을 넘긴 확인 재고는 **집에 있나요?**에 표시합니다.
+- 정해진 아침은 `--fixed-breakfast 2026-12-17=유부초밥`처럼 지정합니다. 정해진 끼니에는 새 제안이나 07:30 아침 재알림을 보내지 않습니다.
+- 기존 주간 계획을 새 형식으로 한 번 다시 보낼 때는 `.venv/bin/python -m meal_alert weekly-resend --data-dir "$MEAL_DATA_DIR"`로 발송 대기열에 등록합니다. 초안 번호를 지정하려면 `--draft-id <번호>`를 붙입니다. 승인 상태와 계획 번호를 유지합니다. 실행 중인 Discord 봇이 대기열을 전송합니다. 가상 데이터는 `--replay`로 재생 DB에만 등록합니다.
+
 같은 첫 계획을 키 없이 보려면 아래 명령을 실행합니다. 출력은 별도 가상 데이터 디렉터리에 기록됩니다.
 
 ```sh
-.venv/bin/python -m meal_alert weekly-plan --replay --start 2026-12-17 --fixed-dinner '2026-12-17=유부초밥' --fixed-dinner '2026-12-19=짜장밥' --data-dir "$(mktemp -d)"
+.venv/bin/python -m meal_alert weekly-plan --replay --start 2026-12-17 --fixed-breakfast '2026-12-17=유부초밥' --fixed-dinner '2026-12-18=짜장밥' --data-dir "$(mktemp -d)"
 ```
 
 가상 계획의 빵 구매, 금요일 외식, 지정 메뉴 재배치를 서로 독립적으로 재생합니다. 출력의 판단 기록에 변경한 끼니, 장보기 날짜와 외식 알림을 보류하는 이유가 나옵니다.
@@ -188,7 +193,7 @@ board_replay_dir="$(mktemp -d)"
 
 ### 카카오 연결 설정
 
-1. 카카오 앱에 카카오 로그인 및 **카카오톡 메시지 전송** 동의 항목(`talk_message`)을 설정하고, 본인 계정으로 로그인해 토큰을 발급받습니다. **제품 링크 관리 → 웹 도메인**에 노션 보드 주소의 호스트를 등록합니다. [카카오 나에게 보내기](https://developers.kakao.com/docs/ko/kakaotalk-message/rest-api#send-me) · [카카오 로그인 REST API](https://developers.kakao.com/docs/ko/kakaologin/rest-api)
+1. 카카오 앱에 카카오 로그인 및 **카카오톡 메시지 전송** 동의 항목(`talk_message`)을 설정하고, 본인 계정으로 로그인해 토큰을 발급받습니다. **제품 링크 관리 → 웹 도메인**에 노션 보드 주소의 호스트와 레시피 검색 버튼용 `www.10000recipe.com`을 등록합니다. [카카오 나에게 보내기](https://developers.kakao.com/docs/ko/kakaotalk-message/rest-api#send-me) · [카카오 로그인 REST API](https://developers.kakao.com/docs/ko/kakaologin/rest-api)
 2. 맥미니의 저장소 밖에 카카오 전용 `.env` 파일을 만들고 파일 권한을 `chmod 600`으로 설정합니다. `KAKAO_REST_API_KEY`와 `KAKAO_REFRESH_TOKEN`, 사용 가능한 `KAKAO_ACCESS_TOKEN`이 있으면 함께 적습니다. 앱에서 클라이언트 시크릿을 사용하면 `KAKAO_CLIENT_SECRET`도 같은 파일에 적습니다. 토큰 갱신으로 받은 값은 이 파일에 저장합니다.
 3. 기존 Discord와 노션 연결을 설정한 실행 호스트에서 `KAKAO_ENV_FILE`에 비공개 파일의 절대 경로를, `KAKAO_BOARD_URL`에 공유할 노션 보드의 HTTPS 주소를 지정합니다. 운영 명령은 6절과 같습니다. 이 두 설정을 생략한 환경은 Discord 경로만 실행합니다.
 
