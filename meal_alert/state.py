@@ -131,7 +131,12 @@ class Store:
             return result.rowcount == 1
 
     def queue_breakfast_reminder(
-        self, when: datetime, *, mode: str, unavailable: str | None = None
+        self,
+        when: datetime,
+        *,
+        mode: str,
+        unavailable: str | None = None,
+        approved_plan: dict[str, Any] | None = None,
     ) -> bool:
         expected = MealEvent.breakfast_for(when.date())
         key = f"{expected.key}-reminder"
@@ -176,7 +181,32 @@ class Store:
                 )
                 return False
             assert row is not None
-            self._queue(db, row["id"], BREAKFAST_REMINDER)
+            proposal_id = row["id"]
+            if approved_plan is not None:
+                original = json.loads(row["payload"])
+                if any(
+                    original.get(field) != approved_plan.get(field)
+                    for field in ("menu", "steps", "ingredients", "breakfast_backup")
+                ):
+                    # The updated weekly plan already has approval. This record
+                    # is a reminder only and has no new proposal buttons.
+                    db.execute(
+                        "UPDATE proposals SET state = 'replaced' WHERE id = ?",
+                        (proposal_id,),
+                    )
+                    proposal_id = db.execute(
+                        """
+                        INSERT INTO proposals(slot, menu, payload, state) VALUES (?, ?, ?, 'accepted')
+                        RETURNING id
+                        """,
+                        (
+                            expected.key,
+                            approved_plan["menu"],
+                            json.dumps(approved_plan, ensure_ascii=False),
+                        ),
+                    ).fetchone()["id"]
+                    self._log(db, key, "weekly_reminder_updated", {})
+            self._queue(db, proposal_id, BREAKFAST_REMINDER)
             return True
 
     def proposal_state(self, proposal_id: int) -> str | None:
@@ -504,6 +534,20 @@ class Store:
             return None
         return MealEvent.model_validate(json.loads(row["payload"])["event"])
 
+    def menu_message_event(self, message_id: int) -> MealEvent | None:
+        with self.transaction() as db:
+            row = db.execute(
+                """
+                SELECT p.payload FROM proposals p JOIN outbox o ON p.id = o.proposal_id
+                WHERE o.message_id = ? AND o.kind IN ('menu', 'breakfast_reminder')
+                AND o.state = 'sent'
+                """,
+                (message_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return MealEvent.model_validate(json.loads(row["payload"])["event"])
+
     def answer(self, proposal_id: int, message_id: int, action: Action) -> bool:
         with self.transaction(write=True) as db:
             row = self._open_action(db, proposal_id, message_id, action)
@@ -733,7 +777,20 @@ class Store:
 
     def shopping(self) -> list[dict[str, str]]:
         with self.transaction() as db:
-            rows = db.execute("""
-                SELECT display_name AS name, needed_on FROM shopping_list ORDER BY needed_on, ingredient
-            """).fetchall()
+            has_weekly = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'weekly_purchases'"
+            ).fetchone()
+            if has_weekly:
+                rows = db.execute("""
+                    SELECT display_name AS name, needed_on FROM (
+                        SELECT ingredient AS item, display_name, needed_on FROM shopping_list
+                        WHERE ingredient NOT IN (SELECT item FROM weekly_purchases)
+                        UNION ALL
+                        SELECT item, display_name, needed_on FROM weekly_purchases
+                    ) ORDER BY needed_on, item
+                """).fetchall()
+            else:
+                rows = db.execute("""
+                    SELECT display_name AS name, needed_on FROM shopping_list ORDER BY needed_on, ingredient
+                """).fetchall()
         return [dict(row) for row in rows]

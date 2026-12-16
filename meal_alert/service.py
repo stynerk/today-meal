@@ -1,4 +1,5 @@
 import logging
+import re
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -14,10 +15,18 @@ from .domain import (
     MealEvent,
     MealProposal,
     Need,
+    Pantry,
     normalized,
 )
 from .household_updates import classify
 from .state import Action, Store
+from .weekly_changes import (
+    WeeklyChangeError,
+    parse_weekly_change,
+    propose_weekly_change,
+)
+from .weekly_plan import WeeklyPlan, generate_weekly_plan, weekly_needs
+from .weekly_store import WeeklyStateChanged, WeeklyStore
 
 log = logging.getLogger(__name__)
 ModelFactory = Callable[[MealEvent, bool], BaseChatModel]
@@ -90,6 +99,8 @@ def format_proposal(payload: dict[str, Any]) -> str:
         lines.append(f"**재고 확인이 필요한 재료** {check}")
     if preference := payload.get("preference"):
         lines.append(f"\n**이 취향을 기억할까요?** {preference}")
+    if backup := payload.get("breakfast_backup"):
+        lines.append(f"\n**2분 늦잠 세트** {', '.join(backup)}")
     return "\n".join(lines)
 
 
@@ -107,17 +118,28 @@ def format_breakfast_reminder(payload: dict[str, Any], *, confirmed: bool) -> st
     recipe = "\n".join(
         f"{index}. {step}" for index, step in enumerate(payload["steps"], start=1)
     )
-    return f"**아침 리마인드 · {payload['menu']}**\n{recipe}"
+    summary = f"**아침 리마인드 · {payload['menu']}**\n{recipe}"
+    if backup := payload.get("breakfast_backup"):
+        summary += f"\n**2분 늦잠 세트** {', '.join(backup)}"
+    return summary
 
 
 class MealService:
     def __init__(
-        self, store: Store, household_path: Path, model: ModelFactory, *, mode: str
+        self,
+        store: Store,
+        household_path: Path,
+        model: ModelFactory,
+        *,
+        mode: str,
+        weekly_mode: bool = False,
     ):
         self.store = store
         self.household_path = household_path
         self.model = model
         self.mode = mode
+        self.weekly_mode = weekly_mode
+        self.weekly = WeeklyStore(store)
 
     def household(self) -> Household:
         return Household.model_validate_json(
@@ -127,7 +149,267 @@ class MealService:
     def scheduled(self, event: MealEvent) -> bool:
         if not self.store.claim_slot(event, mode=self.mode):
             return False
+        planned = self.weekly.meal_for(event.meal_date, event.meal)
+        if self.weekly_mode or planned is not None:
+            reason = None
+            source = "confirmed_planned_meal"
+            hold = self.store.household_updates().hold_reason(event)
+            if hold:
+                source, _ = hold
+                reason = "이미 확인한 끼니 일정이에요."
+            elif planned is None:
+                source = "weekly_plan"
+                reason = "승인된 주간 계획에 이 끼니가 없어요."
+            elif planned.fixed_menu is not None:
+                reason = "이미 정한 끼니에요."
+            elif planned.skip_reason is not None:
+                reason = planned.skip_reason
+            if reason is not None:
+                self.store.log(event.key, "held", source=source, reason=reason)
+                return False
+            if planned is None or planned.proposal is None:
+                return False
+            try:
+                household = self.household()
+            except (ValueError, OSError):
+                self.store.log(
+                    event.key,
+                    "held",
+                    source="weekly_plan",
+                    reason="끼니 알림에 필요한 로컬 설정을 읽지 못했어요.",
+                )
+                return False
+            if any(
+                skip.date == event.meal_date and skip.meal == event.meal
+                for skip in household.skip_meals
+            ):
+                self.store.log(
+                    event.key, "held", source="skip_meals", reason="이미 정한 끼니에요."
+                )
+                return False
+            household = household.model_copy(
+                update={
+                    "pantry": Pantry(
+                        confirmed=self.weekly.approved_inventory(event.meal_date),
+                        uncertain=household.pantry.uncertain,
+                    ),
+                    "upcoming_needs": [],
+                }
+            )
+            payload = build_payload(planned.proposal, event, household, set())
+            # Weekly approval, not the meal card, controls the shopping list.
+            payload["shopping_items"] = []
+            if planned.backup:
+                payload["breakfast_backup"] = planned.backup
+            return self.store.publish(event, payload)
         return self._prepare(event)
+
+    def queue_breakfast_reminder(
+        self, when: datetime, *, unavailable: str | None = None
+    ) -> bool:
+        approved_plan = None
+        if self.weekly_mode and unavailable is None:
+            day = when.date()
+            event = MealEvent.breakfast_for(day)
+            meal = self.weekly.meal_for(day, "breakfast")
+            if meal is None:
+                unavailable = "승인된 주간 계획에 이 아침이 없어요."
+            elif meal.proposal is None or self.store.household_updates().hold_reason(
+                event
+            ):
+                unavailable = "이미 정하거나 건너뛴 아침이에요."
+            else:
+                approved_plan = {
+                    **meal.proposal.model_dump(mode="json"),
+                    "event": event.model_dump(mode="json"),
+                    "breakfast_backup": meal.backup,
+                }
+        return self.store.queue_breakfast_reminder(
+            when, mode=self.mode, unavailable=unavailable, approved_plan=approved_plan
+        )
+
+    def create_weekly_draft(
+        self,
+        start: date,
+        fixed: dict[str, str] | None = None,
+        *,
+        model: BaseChatModel | None = None,
+        excluded: dict[str, str] | None = None,
+    ) -> tuple[int, WeeklyPlan]:
+        fixed = fixed or {}
+        excluded = dict(excluded or {})
+        pending = self.weekly.pending(start)
+        if pending:
+            slots = {meal.key: meal for meal in pending[1].meals}
+            if all(
+                key in slots and slots[key].fixed_menu == menu
+                for key, menu in fixed.items()
+            ) and all(key in slots and slots[key].skip_reason for key in excluded):
+                return pending
+        context = self.weekly.context(start)
+        household = self.household()
+        updates = self.store.household_updates()
+        for offset in range(7):
+            day = start + timedelta(days=offset)
+            for meal in ("breakfast", "dinner"):
+                key = f"{day}:{meal}"
+                if key in fixed or key in excluded:
+                    continue
+                if (
+                    key in updates.planned
+                    or f"{day.weekday()}:{meal}" in updates.recurring
+                    or any(
+                        skip.date == day and skip.meal == meal
+                        for skip in household.skip_meals
+                    )
+                ):
+                    excluded[key] = "이미 정한 끼니"
+        preferences = [*household.preferences, *self.store.preferences()]
+        if context.deferred:
+            preferences.append(
+                "다음 계획에서 검토할 재료: " + ", ".join(context.deferred)
+            )
+
+        def record_read(evidence: dict[str, Any]) -> None:
+            self.store.log(
+                f"{start}:week",
+                "tool_called",
+                tool="read_week_context",
+                result=evidence,
+            )
+
+        plan = generate_weekly_plan(
+            model or self.model(MealEvent.breakfast_for(start), False),
+            start,
+            fixed,
+            context.existing,
+            context.approved,
+            preferences,
+            record_read,
+            excluded=excluded,
+        )
+        ident = self.weekly.save_draft(
+            plan,
+            weekly_needs(plan, context.approved),
+            context.revision,
+            expected_pending=pending[0] if pending else None,
+        )
+        return ident, plan
+
+    def advance_weekly(self, now: datetime) -> None:
+        self.weekly.ask_sunday(now)
+        question = self.weekly.take_question(now)
+        if question is None:
+            return
+        succeeded = False
+        try:
+            self.create_weekly_draft(
+                question.start, question.fixed, excluded=question.excluded
+            )
+            succeeded = True
+        finally:
+            self.weekly.finish_question(question, succeeded)
+
+    def weekly_text(self, message_id: int, text: str, now: datetime) -> str | None:
+        today = now.date()
+        content = text.strip()
+        if match := re.fullmatch(r"주간 (계획|장보기) 승인 (\d{1,9})", content):
+            kind, draft = match.groups()
+            operation = (
+                self.weekly.approve_plan
+                if kind == "계획"
+                else self.weekly.approve_shopping
+            )
+            if operation(int(draft), today=today):
+                return (
+                    "주간 식단을 승인했어요."
+                    if kind == "계획"
+                    else "장보기 목록에 담았어요."
+                )
+            return "이미 처리했거나 더 이상 유효하지 않은 초안이에요."
+        if content == "주간 확정 없음":
+            if self.weekly.record_fixed_reply(now, {}, {}):
+                return "이미 정한 끼니 없이 주간 초안을 만들게요."
+            return "응답을 기다리는 주간 질문이 없어요."
+        if content.startswith("주간 확정:"):
+            start = today + timedelta(days=1)
+            fixed: dict[str, str] = {}
+            excluded: dict[str, str] = {}
+            for fragment in re.split(
+                r"[,\n]", content.removeprefix("주간 확정:").strip()
+            ):
+                request = parse_weekly_change(fragment.strip(), today)
+                if (
+                    request is None
+                    or request.kind == "bread"
+                    or not start <= request.day <= start + timedelta(days=6)
+                ):
+                    return "다음 주 끼니를 날짜 또는 요일과 함께 적어 주세요."
+                key = f"{request.day}:{request.meal}"
+                if request.menu:
+                    fixed[key] = request.menu
+                elif request.kind == "away":
+                    excluded[key] = "외식 일정"
+            if self.weekly.record_fixed_reply(now, fixed, excluded):
+                return "이미 정한 끼니 그대로 주간 초안을 만들게요."
+            return "응답을 기다리는 주간 질문이 없어요."
+        try:
+            request = parse_weekly_change(content, today)
+            if request is None:
+                return None
+            if today.weekday() == 6 and today < request.day <= today + timedelta(
+                days=7
+            ):
+                key = f"{request.day}:{request.meal}"
+                existing = self.weekly.meal_for(request.day, request.meal)
+                fixed = {key: request.menu} if request.menu is not None else {}
+                excluded = {key: "외식 일정"} if request.kind == "away" else {}
+                compatible = existing is None or (
+                    existing.menu == request.menu
+                    if fixed
+                    else existing.skip_reason == "외식 일정"
+                )
+                if (
+                    compatible
+                    and (fixed or excluded)
+                    and self.weekly.record_fixed_reply(now, fixed, excluded)
+                ):
+                    return "이미 정한 끼니 그대로 주간 초안을 만들게요."
+            pending = self.weekly.pending_for(request.day)
+            plan = pending[1] if pending else self.weekly.plan_for(request.day)
+            if plan is None:
+                return None
+            context = self.weekly.context(plan.start)
+            # Re-read after taking the revision snapshot; a change after this is rejected on save.
+            pending = self.weekly.pending_for(request.day)
+            current = pending[1] if pending else self.weekly.plan_for(request.day)
+            if current is None or current.start != plan.start:
+                return "바꿀 수 있는 주간 계획을 찾지 못했어요."
+            previous_inventory = pending[2] if pending else []
+            change = propose_weekly_change(
+                current,
+                content,
+                today,
+                [*context.approved, *previous_inventory],
+            )
+            if change is None:
+                return None
+            added = list(
+                dict.fromkeys([*previous_inventory, *change.confirmed_inventory])
+            )
+            approved = [*context.approved, *added]
+            self.weekly.save_draft(
+                change.plan,
+                weekly_needs(change.plan, approved),
+                context.revision,
+                expected_pending=pending[0] if pending else None,
+                source_message=message_id,
+                trace=change.trace,
+                added_inventory=added,
+            )
+            return "바뀐 끼니와 장보기 날짜를 확인해 주세요."
+        except (WeeklyChangeError, WeeklyStateChanged) as exc:
+            return str(exc)
 
     def hold(self, event: MealEvent, reason: str) -> None:
         if self.store.claim_slot(event, mode=self.mode):
@@ -147,6 +429,8 @@ class MealService:
             return False
         if action != "alternate":
             return self.store.answer(proposal_id, message_id, action)
+        if self.weekly.meal_for(event.meal_date, event.meal) is not None:
+            raise ProposalUnavailable("바꿀 날짜와 끼니, 메뉴를 글로 알려 주세요.")
         self.store.log(event.key, "alternate_requested", proposal_id=proposal_id)
         if not self._prepare(event, replacing=proposal_id, message_id=message_id):
             raise ProposalUnavailable(
@@ -174,6 +458,10 @@ class MealService:
         text = text.strip()
         if not text or len(text) > 2000:
             return False
+        if (event := self.store.menu_message_event(reference_id)) is not None and (
+            self.weekly.meal_for(event.meal_date, event.meal) is not None
+        ):
+            raise ProposalUnavailable("날짜와 끼니를 포함해 바꿀 메뉴를 알려 주세요.")
         today = datetime.now(KST).date() if self.mode == "live" else None
         claimed = self.store.claim_correction(reference_id, reply_id, text, today=today)
         if claimed is None:
