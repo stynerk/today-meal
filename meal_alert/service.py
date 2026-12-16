@@ -1,12 +1,14 @@
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
 
+from .board_service import BoardClient, BoardService
+from .board_shopping import board_needs, shopping_name
 from .decision import DecisionError, decide, preference_candidate
 from .domain import (
     KST,
@@ -24,6 +26,7 @@ from .weekly_changes import (
     WeeklyChangeError,
     parse_weekly_change,
     propose_weekly_change,
+    shopping_changes,
 )
 from .weekly_plan import WeeklyPlan, generate_weekly_plan, weekly_needs
 from .weekly_store import WeeklyStateChanged, WeeklyStore
@@ -133,6 +136,8 @@ class MealService:
         *,
         mode: str,
         weekly_mode: bool = False,
+        board: BoardClient | None = None,
+        board_members: Iterable[str] = (),
     ):
         self.store = store
         self.household_path = household_path
@@ -140,6 +145,7 @@ class MealService:
         self.mode = mode
         self.weekly_mode = weekly_mode
         self.weekly = WeeklyStore(store)
+        self.board = BoardService(store, board, board_members) if board else None
 
     def household(self) -> Household:
         return Household.model_validate_json(
@@ -148,6 +154,9 @@ class MealService:
 
     def scheduled(self, event: MealEvent) -> bool:
         if not self.store.claim_slot(event, mode=self.mode):
+            return False
+        if self.board and (reason := self.board.hold_reason(event)):
+            self.store.log(event.key, "held", source="board", reason=reason)
             return False
         planned = self.weekly.meal_for(event.meal_date, event.meal)
         if self.weekly_mode or planned is not None:
@@ -187,10 +196,20 @@ class MealService:
                     event.key, "held", source="skip_meals", reason="이미 정한 끼니에요."
                 )
                 return False
+            approved = self.weekly.approved_inventory(event.meal_date)
+            if self.board:
+                checked = {
+                    normalized(item) for item in self.board.inventory(event.meal_date)
+                }
+                approved.extend(
+                    item
+                    for item in planned.proposal.ingredients
+                    if normalized(shopping_name(item)) in checked
+                )
             household = household.model_copy(
                 update={
                     "pantry": Pantry(
-                        confirmed=self.weekly.approved_inventory(event.meal_date),
+                        confirmed=approved,
                         uncertain=household.pantry.uncertain,
                     ),
                     "upcoming_needs": [],
@@ -208,6 +227,8 @@ class MealService:
         self, when: datetime, *, unavailable: str | None = None
     ) -> bool:
         approved_plan = None
+        if self.board and unavailable is None:
+            unavailable = self.board.hold_reason(MealEvent.breakfast_for(when.date()))
         if self.weekly_mode and unavailable is None:
             day = when.date()
             event = MealEvent.breakfast_for(day)
@@ -265,6 +286,21 @@ class MealService:
                 ):
                     excluded[key] = "이미 정한 끼니"
         preferences = [*household.preferences, *self.store.preferences()]
+        approved = list(context.approved)
+        if self.board:
+            feedback = self.board.feedback(start)
+            checked = self.board.inventory(start)
+            self.store.log(
+                f"{start}:week",
+                "tool_called",
+                tool="read_board",
+                result={
+                    "feedback_count": len(feedback),
+                    "approved_item_count": len(checked),
+                },
+            )
+            preferences.extend(feedback)
+            approved.extend(checked)
         if context.deferred:
             preferences.append(
                 "다음 계획에서 검토할 재료: " + ", ".join(context.deferred)
@@ -283,14 +319,14 @@ class MealService:
             start,
             fixed,
             context.existing,
-            context.approved,
+            list(dict.fromkeys(approved)),
             preferences,
             record_read,
             excluded=excluded,
         )
         ident = self.weekly.save_draft(
             plan,
-            weekly_needs(plan, context.approved),
+            (board_needs if self.board else weekly_needs)(plan, approved),
             context.revision,
             expected_pending=pending[0] if pending else None,
         )
@@ -386,21 +422,30 @@ class MealService:
             if current is None or current.start != plan.start:
                 return "바꿀 수 있는 주간 계획을 찾지 못했어요."
             previous_inventory = pending[2] if pending else []
+            known = [*context.approved]
+            if self.board:
+                known.extend(self.board.inventory(plan.start))
+            before = [*known, *previous_inventory]
             change = propose_weekly_change(
                 current,
                 content,
                 today,
-                [*context.approved, *previous_inventory],
+                before,
             )
             if change is None:
                 return None
             added = list(
                 dict.fromkeys([*previous_inventory, *change.confirmed_inventory])
             )
-            approved = [*context.approved, *added]
+            approved = [*known, *added]
+            needs = (board_needs if self.board else weekly_needs)(change.plan, approved)
+            if self.board:
+                change.trace["shopping_dates"] = shopping_changes(
+                    board_needs(current, before), needs
+                )
             self.weekly.save_draft(
                 change.plan,
-                weekly_needs(change.plan, approved),
+                needs,
                 context.revision,
                 expected_pending=pending[0] if pending else None,
                 source_message=message_id,
