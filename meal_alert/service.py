@@ -21,7 +21,7 @@ from .domain import (
     breakfast_reminder_at,
     normalized,
 )
-from .household_updates import classify
+from .household_updates import AWAY, classify
 from .kakao_notices import RECIPIENTS, KakaoNotices, Recipient
 from .notion_board import NotionBoardError
 from .state import Action, Store
@@ -331,15 +331,28 @@ class MealService:
                 key = f"{day}:{meal}"
                 if key in fixed or key in excluded:
                     continue
-                if (
-                    key in updates.planned
-                    or f"{day.weekday()}:{meal}" in updates.recurring
-                    or any(
-                        skip.date == day and skip.meal == meal
-                        for skip in household.skip_meals
-                    )
+                recurring = updates.recurring.get(f"{day.weekday()}:{meal}")
+                reason = updates.planned.get(key) or (
+                    recurring.reason if recurring else ""
+                )
+                if skip := next(
+                    (
+                        item
+                        for item in household.skip_meals
+                        if item.date == day and item.meal == meal
+                    ),
+                    None,
                 ):
-                    excluded[key] = "이미 정한 끼니"
+                    excluded[key] = (
+                        "외식 일정" if re.search(AWAY, skip.reason) else "안 먹는 끼니"
+                    )
+                elif reason:
+                    if re.search(AWAY, reason):
+                        excluded[key] = "외식 일정"
+                    elif "건너뛰" in reason or "패스" in reason:
+                        excluded[key] = "안 먹는 끼니"
+                    else:
+                        excluded[key] = "이미 정한 끼니"
         preferences = [*household.preferences, *self.store.preferences()]
         approved = list(context.approved)
         if self.board:
@@ -361,7 +374,7 @@ class MealService:
                 "다음 계획에서 검토할 재료: " + ", ".join(context.deferred)
             )
         stock = weekly_pantry(
-            household.pantry,
+            updates.pantry(household.pantry),
             today=today
             or (start if self.mode == "replay" else datetime.now(KST).date()),
             confirmed_inventory=approved,
@@ -382,7 +395,10 @@ class MealService:
                 key in slots and slots[key].fixed_menu == menu
                 for key, menu in fixed.items()
             )
-            and all(key in slots and slots[key].skip_reason for key in excluded)
+            and all(
+                key in slots and slots[key].skip_reason == reason
+                for key, reason in excluded.items()
+            )
         ):
             plan = pending[1]
         else:
@@ -505,7 +521,7 @@ class MealService:
             known = [*context.approved]
             if self.board:
                 known.extend(self.board.inventory(plan.start))
-            pantry = self.household().pantry
+            pantry = self.store.household_updates().pantry(self.household().pantry)
             before = weekly_pantry(
                 pantry, today=today, confirmed_inventory=[*known, *previous_inventory]
             )

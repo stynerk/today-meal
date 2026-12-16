@@ -15,6 +15,7 @@ from .recipe_links import recipe_url
 from .state import Store
 from .weekly_messages import (
     date_heading,
+    meal_display_name,
     plan_days,
     shopping_by_meal,
     shopping_item_label,
@@ -112,7 +113,7 @@ def weekly_parts(
         recipes = []
         for meal in meals:
             label = "아침" if meal.meal == "breakfast" else "저녁"
-            menu = meal.menu or "건너뜀"
+            menu = meal_display_name(meal)
             detail = (
                 f" · {meal.proposal.minutes}분"
                 if meal.proposal

@@ -193,6 +193,14 @@ class HouseholdUpdates:
             freezer=[
                 name for name in base.freezer if normalized(name) not in self.inventory
             ],
+            staples=[
+                name for name in base.staples if normalized(name) not in self.inventory
+            ],
+            confirmed_on={
+                name: checked
+                for name, checked in base.confirmed_on.items()
+                if normalized(name) not in self.inventory
+            },
         )
 
     def unavailable_away_dishes(self, pantry: Pantry) -> list[str]:

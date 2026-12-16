@@ -19,6 +19,12 @@ def date_heading(day: date) -> str:
     return f"{day:%m-%d}({WEEKDAYS[day.weekday()]})"
 
 
+def meal_display_name(meal: PlannedMeal) -> str:
+    if meal.menu:
+        return meal.menu
+    return "확정 (메뉴 미기록)" if meal.skip_reason == "이미 정한 끼니" else "건너뜀"
+
+
 def plan_days(plan: WeeklyPlan) -> list[tuple[date, list[PlannedMeal]]]:
     days = []
     for offset in range(7):
@@ -116,7 +122,7 @@ def format_week_plan(draft_id: int, plan: WeeklyPlan, *, approved: bool = False)
                     f"- {label} {meal.fixed_menu} · 확정 · [레시피](<{recipe_url(meal.fixed_menu)}>)"
                 )
             else:
-                rows.append(f"- {label} 건너뜀")
+                rows.append(f"- {label} {meal_display_name(meal)}")
             if meal.backup:
                 rows.append(f"  늦잠 세트 · {', '.join(meal.backup)}")
         blocks.append("\n".join(rows))

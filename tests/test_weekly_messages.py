@@ -16,6 +16,7 @@ from meal_alert.weekly_messages import (
     shopping_totals,
 )
 from meal_alert.weekly_plan import replay_weekly_model
+from meal_alert.weekly_store import WeeklyStore
 
 START = date(2026, 12, 17)
 
@@ -47,6 +48,30 @@ class WeeklyMessagesTests(unittest.TestCase):
         self.assertEqual(MealProposal.model_validate(proposal).model_dump(), proposal)
         need = {"name": "달걀", "needed_on": START}
         self.assertEqual(Need.model_validate(need).model_dump(), need)
+
+    def test_old_database_adds_confirmation_column_without_classifying_old_drafts(self):
+        ident, _ = self.meals.create_weekly_draft(START)
+        with self.store.transaction(write=True) as db:
+            db.execute("ALTER TABLE weekly_drafts DROP COLUMN confirm_needs")
+        upgraded = WeeklyStore(self.store)
+        with self.store.transaction() as db:
+            row = db.execute(
+                "SELECT confirm_needs FROM weekly_drafts WHERE id = ?", (ident,)
+            ).fetchone()
+        self.assertIsNone(row["confirm_needs"])
+        self.assertIn("**한 번에 살 목록**", upgraded.format_draft(ident))
+
+    def test_fixed_schedule_with_unknown_menu_is_distinct_from_a_meal_skipped(self):
+        ident, plan = self.meals.create_weekly_draft(
+            START,
+            excluded={
+                f"{START}:breakfast": "이미 정한 끼니",
+                f"{START}:dinner": "외식 일정",
+            },
+        )
+        message = format_week_plan(ident, plan)
+        self.assertIn("- [아침] 확정 (메뉴 미기록)", message)
+        self.assertIn("- [저녁] 건너뜀", message)
 
     def test_renders_fixed_and_generated_meals_and_sums_known_quantities(self):
         ident, plan = self.meals.create_weekly_draft(
