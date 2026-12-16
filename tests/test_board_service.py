@@ -10,7 +10,7 @@ from uuid import UUID
 
 from meal_alert.board_service import BoardService
 from meal_alert.domain import KST, MealEvent
-from meal_alert.notion_board import BoardComment, BoardRow, NotionBoardError
+from meal_alert.notion_board import BoardComment, BoardRow, NotionBoardError, rich_text
 from meal_alert.replay import SAMPLE
 from meal_alert.service import MealService
 from meal_alert.state import Store
@@ -76,6 +76,23 @@ class BoardRuntimeTests(unittest.TestCase):
         draft_id, plan = self.service.create_weekly_draft(START)
         self.assertTrue(self.service.weekly.approve_plan(draft_id, today=START))
         return plan
+
+    def test_poll_requests_backfill_for_unprefixed_manual_menu(self):
+        plan = self.approve_week()
+        self.board.poll(NOW)
+        self.assertEqual(len(self.client.synced), 1)
+        slot = plan.meals[0].key
+        row = self.client.rows[slot]
+        self.client.rows[slot] = replace(
+            row, menu="수동 메뉴", menu_blocks=rich_text("수동 메뉴"), shopping=True
+        )
+        self.board.poll(NOW + timedelta(minutes=5))
+        self.assertEqual(len(self.client.synced), 2)
+        self.client.rows[slot] = replace(
+            self.client.rows[slot], menu_blocks=rich_text("[아침] 수동 메뉴")
+        )
+        self.board.poll(NOW + timedelta(minutes=10))
+        self.assertEqual(len(self.client.synced), 2)
 
     def test_sync_only_approved_plans_and_use_following_board_updates(self):
         draft_id, plan = self.service.create_weekly_draft(START)

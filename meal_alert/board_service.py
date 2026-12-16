@@ -206,15 +206,20 @@ class BoardService:
             same_projection = old == plan_json and old_shopping == shopping
             needs_backfill = any(
                 (row := rows_by_key.get(meal.key)) is not None
-                and row.menu == meal.menu
-                and row.status != "외식"
                 and (
-                    row.recipe_link == ""
+                    row.menu_needs_prefix
                     or (
-                        row.shopping_items is not None
-                        and not row.shopping
-                        and meal.key in shopping_text
-                        and row.shopping_items != shopping_text[meal.key]
+                        row.menu == meal.menu
+                        and row.status != "외식"
+                        and (
+                            row.recipe_link == ""
+                            or (
+                                row.shopping_items is not None
+                                and not row.shopping
+                                and meal.key in shopping_text
+                                and row.shopping_items != shopping_text[meal.key]
+                            )
+                        )
                     )
                 )
                 for meal in meals
