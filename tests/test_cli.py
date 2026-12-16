@@ -211,9 +211,10 @@ class CommandLineTests(unittest.TestCase):
             self.assertEqual(status, 0, text)
             self.assertTrue((self.data / "meal-alert.sqlite3").exists())
             model.assert_called_once_with(
-                ENVIRONMENT["MEAL_MODEL"], timeout=25, max_retries=1
+                ENVIRONMENT["MEAL_MODEL"], timeout=120, max_retries=1
             )
             self.assertEqual(bot.call_args.args[1:], (123, 456))
+            self.assertTrue(bot.call_args.args[0].weekly_mode)
             bot.return_value.run.assert_called_once_with(
                 ENVIRONMENT["DISCORD_BOT_TOKEN"], log_handler=None
             )

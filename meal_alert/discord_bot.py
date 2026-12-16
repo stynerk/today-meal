@@ -215,6 +215,27 @@ class MealBot(discord.Client):
         self.add_dynamic_items(MealButton, HouseholdButton)
         self.meal_timer.start()
 
+    async def send_weekly_notices(self, channel: discord.TextChannel) -> None:
+        while notice := await asyncio.to_thread(self.meals.weekly.take_notice):
+            ident, content = notice
+            succeeded = False
+            try:
+                parts: list[str] = []
+                length = 0
+                for row in content.splitlines():
+                    if length + len(row) + 1 > 1900 and parts:
+                        await channel.send("\n".join(parts))
+                        parts, length = [], 0
+                    parts.append(row)
+                    length += len(row) + 1
+                if parts:
+                    await channel.send("\n".join(parts))
+                succeeded = True
+            finally:
+                await asyncio.to_thread(
+                    self.meals.weekly.finish_notice, ident, succeeded
+                )
+
     def private_channel(self) -> discord.TextChannel:
         channel = self.get_channel(self.channel_id)
         if not isinstance(channel, discord.TextChannel):
@@ -316,6 +337,17 @@ class MealBot(discord.Client):
         reference_id = reference.message_id if reference is not None else None
         try:
             channel = self.private_channel()
+            if self.meals.weekly_mode:
+                reply = await asyncio.to_thread(
+                    self.meals.weekly_text,
+                    message.id,
+                    message.content,
+                    datetime.now(KST),
+                )
+                if reply is not None:
+                    await channel.send(reply)
+                    await self.send_weekly_notices(channel)
+                    return
             changed = await asyncio.to_thread(
                 self.meals.handle_text,
                 message.id,
@@ -355,12 +387,20 @@ class MealBot(discord.Client):
                 except ChannelUnavailable as exc:
                     unavailable = str(exc)
                 await asyncio.to_thread(
-                    self.meals.store.queue_breakfast_reminder,
+                    self.meals.queue_breakfast_reminder,
                     reminder_at,
-                    mode=self.meals.mode,
                     unavailable=unavailable,
                 )
             await dispatch_pending(self.meals.store, self.send_meal)
+            if self.meals.weekly_mode:
+                try:
+                    channel = self.private_channel()
+                except ChannelUnavailable:
+                    return
+                try:
+                    await asyncio.to_thread(self.meals.advance_weekly, now)
+                finally:
+                    await self.send_weekly_notices(channel)
         except Exception as exc:  # noqa: BLE001 — one failed tick must not stop future meal notifications.
             log.warning("시각 이벤트 처리 보류 (%s)", type(exc).__name__)
 

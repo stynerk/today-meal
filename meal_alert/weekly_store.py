@@ -1,0 +1,612 @@
+"""SQLite persistence for weekly drafts, approvals, and question delivery."""
+
+import json
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
+from typing import Any
+
+from .domain import KST, Need, normalized
+from .state import Store
+from .weekly_plan import PlannedMeal, WeeklyPlan, weekly_needs
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS weekly_meta (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    revision INTEGER NOT NULL
+);
+INSERT OR IGNORE INTO weekly_meta VALUES (1, 0);
+
+CREATE TABLE IF NOT EXISTS weekly_drafts (
+    id INTEGER PRIMARY KEY,
+    start TEXT NOT NULL,
+    plan TEXT NOT NULL,
+    needs TEXT NOT NULL,
+    base_revision INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'draft',
+    shopping TEXT NOT NULL DEFAULT 'pending',
+    source_message INTEGER UNIQUE,
+    added_inventory TEXT NOT NULL DEFAULT '[]',
+    change_summary TEXT NOT NULL DEFAULT '{}'
+);
+
+CREATE TABLE IF NOT EXISTS weekly_meal_slots (
+    slot TEXT PRIMARY KEY,
+    day TEXT NOT NULL,
+    draft_id INTEGER NOT NULL REFERENCES weekly_drafts(id),
+    meal TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS weekly_inventory (
+    item TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    available_from TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS weekly_purchases (
+    item TEXT PRIMARY KEY,
+    display_name TEXT NOT NULL,
+    needed_on TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS weekly_questions (
+    start TEXT PRIMARY KEY,
+    due_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'waiting',
+    fixed TEXT NOT NULL DEFAULT '{}',
+    excluded TEXT NOT NULL DEFAULT '{}',
+    lease_until TEXT
+);
+
+CREATE TABLE IF NOT EXISTS weekly_notices (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    content TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'pending'
+);
+"""
+
+
+class WeeklyStateChanged(ValueError):
+    """The approved plan changed before this draft could be saved."""
+
+
+@dataclass(frozen=True)
+class PlanningContext:
+    revision: int
+    existing: list[PlannedMeal]
+    approved: list[str]
+    deferred: list[str]
+
+
+@dataclass(frozen=True)
+class WeeklyQuestion:
+    start: date
+    fixed: dict[str, str]
+    excluded: dict[str, str]
+    lease_until: str
+
+
+def format_plan(draft_id: int, plan: WeeklyPlan, needs: list[Need]) -> str:
+    rows = [
+        f"**주간 식단 초안 {draft_id}**",
+        f"{plan.start} ~ {plan.start + timedelta(days=6)}",
+    ]
+    for day_offset in range(7):
+        day = plan.start + timedelta(days=day_offset)
+        breakfast = plan.meal_for(day, "breakfast")
+        dinner = plan.meal_for(day, "dinner")
+        if breakfast is None or dinner is None:
+            continue
+        rows.append(
+            f"{day:%m-%d} · 아침 {breakfast.menu or '건너뜀'} · "
+            f"저녁 {dinner.menu or '건너뜀'}\n"
+            f"  늦잠 세트 · {', '.join(breakfast.backup)}"
+        )
+    rows.append(format_needs(needs))
+    rows.append(
+        f"식단을 쓰려면 `주간 계획 승인 {draft_id}`을 보내 주세요. "
+        "바꿀 끼니는 글로 알려 주세요."
+    )
+    return "\n".join(rows)
+
+
+def format_needs(needs: list[Need]) -> str:
+    if not needs:
+        return "**장보기** 필요한 품목이 없어요."
+    return "**장보기**\n" + "\n".join(
+        f"- {need.name} ({need.needed_on:%m-%d} 필요)" for need in needs
+    )
+
+
+def format_change(trace: dict[str, Any]) -> str:
+    summary = [
+        trace["reason"],
+        "바뀐 끼니 · "
+        + ", ".join(
+            key.replace(":breakfast", " 아침").replace(":dinner", " 저녁")
+            for key in trace["changed_meals"]
+        ),
+    ]
+    if trace.get("silence_reason"):
+        summary.append(f"알림을 쉬는 이유 · {trace['silence_reason']}")
+    for item in trace["shopping_dates"]:
+        before, after = item["before"] or "없음", item["after"] or "없음"
+        summary.append(f"장보기 날짜 · {item['item']} {before} → {after}")
+    if trace.get("defer_reason"):
+        summary.append(trace["defer_reason"])
+    return "\n".join(summary)
+
+
+class WeeklyStore:
+    def __init__(self, store: Store):
+        self.store = store
+        with store.transaction() as db:
+            db.executescript(SCHEMA)
+
+    @staticmethod
+    def _revision(db: Any) -> int:
+        return db.execute("SELECT revision FROM weekly_meta WHERE id = 1").fetchone()[0]
+
+    @staticmethod
+    def _outbox(db: Any, name: str, content: str) -> None:
+        db.execute(
+            "INSERT OR IGNORE INTO weekly_notices(name, content) VALUES (?, ?)",
+            (name, content),
+        )
+
+    @staticmethod
+    def _approved_inventory(db: Any, day: date) -> list[str]:
+        stocked = {
+            row["item"]: (row["name"], row["available_from"])
+            for row in db.execute(
+                "SELECT item, name, available_from FROM weekly_inventory WHERE available_from <= ?",
+                (day.isoformat(),),
+            )
+        }
+        if not stocked:
+            return []
+        since = min(row[1] for row in stocked.values())
+        for row in db.execute(
+            "SELECT day, meal FROM weekly_meal_slots WHERE day >= ? AND day < ?",
+            (since, day.isoformat()),
+        ):
+            meal = PlannedMeal.model_validate_json(row["meal"])
+            if meal.proposal is None:
+                continue
+            for ingredient in meal.proposal.ingredients:
+                key = normalized(ingredient)
+                if key in stocked and row["day"] >= stocked[key][1]:
+                    stocked.pop(key)
+        return [value[0] for _, value in sorted(stocked.items())]
+
+    def context(self, start: date) -> PlanningContext:
+        with self.store.transaction() as db:
+            db.execute("BEGIN")
+            revision = self._revision(db)
+            existing = [
+                PlannedMeal.model_validate_json(row["meal"])
+                for row in db.execute(
+                    "SELECT meal FROM weekly_meal_slots WHERE day BETWEEN ? AND ? ORDER BY slot",
+                    (start.isoformat(), (start + timedelta(days=6)).isoformat()),
+                )
+            ]
+            approved = self._approved_inventory(db, start)
+            deferred: dict[str, str] = {}
+            row = db.execute(
+                """
+                SELECT details FROM trace
+                WHERE action = 'weekly_change_approved' AND event_key < ?
+                ORDER BY id DESC LIMIT 1
+                """,
+                (f"{start}:week",),
+            ).fetchone()
+            if row:
+                for item in json.loads(row["details"]).get("deferred_ingredients", []):
+                    if isinstance(item, str):
+                        deferred[normalized(item)] = item
+        return PlanningContext(revision, existing, approved, list(deferred.values()))
+
+    def approved_inventory(self, day: date) -> list[str]:
+        with self.store.transaction() as db:
+            db.execute("BEGIN")
+            return self._approved_inventory(db, day)
+
+    def meal_for(self, day: date, meal: str) -> PlannedMeal | None:
+        with self.store.transaction() as db:
+            row = db.execute(
+                "SELECT meal FROM weekly_meal_slots WHERE slot = ?", (f"{day}:{meal}",)
+            ).fetchone()
+        return PlannedMeal.model_validate_json(row["meal"]) if row else None
+
+    def plan_for(self, day: date) -> WeeklyPlan | None:
+        with self.store.transaction() as db:
+            db.execute("BEGIN")
+            row = db.execute(
+                """
+                SELECT d.plan FROM weekly_drafts d JOIN weekly_meal_slots s ON s.draft_id = d.id
+                WHERE s.day = ? ORDER BY d.id DESC LIMIT 1
+                """,
+                (day.isoformat(),),
+            ).fetchone()
+            if row is None:
+                return None
+            plan = WeeklyPlan.model_validate_json(row["plan"])
+            active = {
+                row["slot"]: PlannedMeal.model_validate_json(row["meal"])
+                for row in db.execute(
+                    "SELECT slot, meal FROM weekly_meal_slots WHERE day BETWEEN ? AND ?",
+                    (
+                        plan.start.isoformat(),
+                        (plan.start + timedelta(days=6)).isoformat(),
+                    ),
+                )
+            }
+        return WeeklyPlan(
+            start=plan.start, meals=[active[item.key] for item in plan.meals]
+        )
+
+    def pending(self, start: date) -> tuple[int, WeeklyPlan] | None:
+        with self.store.transaction() as db:
+            row = db.execute(
+                """
+                SELECT id, plan FROM weekly_drafts WHERE start = ? AND status = 'draft'
+                AND base_revision = (SELECT revision FROM weekly_meta WHERE id = 1)
+                ORDER BY id DESC LIMIT 1
+                """,
+                (start.isoformat(),),
+            ).fetchone()
+        if row:
+            return row["id"], WeeklyPlan.model_validate_json(row["plan"])
+        return None
+
+    def pending_for(self, day: date) -> tuple[int, WeeklyPlan, list[str]] | None:
+        with self.store.transaction() as db:
+            row = db.execute(
+                """
+                SELECT id, plan, added_inventory FROM weekly_drafts
+                WHERE status = 'draft' AND start BETWEEN ? AND ?
+                AND base_revision = (SELECT revision FROM weekly_meta WHERE id = 1)
+                ORDER BY id DESC LIMIT 1
+                """,
+                ((day - timedelta(days=6)).isoformat(), day.isoformat()),
+            ).fetchone()
+        if row:
+            return (
+                row["id"],
+                WeeklyPlan.model_validate_json(row["plan"]),
+                json.loads(row["added_inventory"]),
+            )
+        return None
+
+    def format_draft(self, draft_id: int) -> str:
+        with self.store.transaction() as db:
+            row = db.execute(
+                "SELECT plan, needs FROM weekly_drafts WHERE id = ?", (draft_id,)
+            ).fetchone()
+        if row is None:
+            raise LookupError("주간 식단 초안을 찾지 못했어요.")
+        plan = WeeklyPlan.model_validate_json(row["plan"])
+        needs = [Need.model_validate(item) for item in json.loads(row["needs"])]
+        return format_plan(draft_id, plan, needs)
+
+    def save_draft(
+        self,
+        plan: WeeklyPlan,
+        needs: list[Need],
+        expected_revision: int,
+        *,
+        expected_pending: int | None = None,
+        source_message: int | None = None,
+        trace: dict[str, Any] | None = None,
+        added_inventory: list[str] | None = None,
+    ) -> int:
+        serialized = plan.model_dump_json()
+        with self.store.transaction(write=True) as db:
+            if expected_revision != self._revision(db):
+                raise WeeklyStateChanged(
+                    "승인된 계획이 달라졌어요. 초안을 다시 준비해 주세요."
+                )
+            if source_message is not None:
+                earlier = db.execute(
+                    "SELECT id FROM weekly_drafts WHERE source_message = ?",
+                    (source_message,),
+                ).fetchone()
+                if earlier is not None:
+                    return earlier["id"]
+            earlier = db.execute(
+                """
+                SELECT id FROM weekly_drafts WHERE start = ? AND plan = ?
+                AND status = 'draft' AND base_revision = ?
+                """,
+                (plan.start.isoformat(), serialized, expected_revision),
+            ).fetchone()
+            if earlier is not None:
+                return earlier["id"]
+            pending = db.execute(
+                """
+                SELECT id FROM weekly_drafts WHERE start = ? AND status = 'draft'
+                AND base_revision = ? ORDER BY id DESC LIMIT 1
+                """,
+                (plan.start.isoformat(), expected_revision),
+            ).fetchone()
+            if (pending["id"] if pending is not None else None) != expected_pending:
+                raise WeeklyStateChanged("주간 초안이 달라졌어요. 다시 확인해 주세요.")
+            db.execute(
+                """
+                UPDATE weekly_notices SET state = 'failed' WHERE state = 'pending'
+                AND name IN (SELECT 'draft:' || id FROM weekly_drafts WHERE start = ? AND status = 'draft')
+                """,
+                (plan.start.isoformat(),),
+            )
+            db.execute(
+                "UPDATE weekly_drafts SET status = 'superseded' WHERE start = ? AND status = 'draft'",
+                (plan.start.isoformat(),),
+            )
+            row = db.execute(
+                """
+                INSERT INTO weekly_drafts(
+                    start, plan, needs, base_revision, source_message, added_inventory, change_summary
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id
+                """,
+                (
+                    plan.start.isoformat(),
+                    serialized,
+                    json.dumps(
+                        [need.model_dump(mode="json") for need in needs],
+                        ensure_ascii=False,
+                    ),
+                    expected_revision,
+                    source_message,
+                    json.dumps(added_inventory or [], ensure_ascii=False),
+                    json.dumps(trace or {}, ensure_ascii=False),
+                ),
+            ).fetchone()
+            draft_id = row["id"]
+            content = format_plan(draft_id, plan, needs)
+            if trace:
+                content = f"{format_change(trace)}\n\n{content}"
+            self._outbox(db, f"draft:{draft_id}", content)
+            self.store._log(
+                db,
+                f"{plan.start}:week",
+                "weekly_change_prepared" if trace else "weekly_draft_prepared",
+                trace
+                or {"start": plan.start.isoformat(), "meal_count": len(plan.meals)},
+            )
+            return draft_id
+
+    @staticmethod
+    def _stock(db: Any, names: list[str], stocked_from: str) -> None:
+        db.executemany(
+            """
+            INSERT INTO weekly_inventory(item, name, available_from) VALUES (?, ?, ?)
+            ON CONFLICT(item) DO UPDATE SET name = excluded.name, available_from = excluded.available_from
+            """,
+            [(normalized(name), name, stocked_from) for name in names],
+        )
+
+    def approve_plan(self, draft_id: int, *, today: date | None = None) -> bool:
+        with self.store.transaction(write=True) as db:
+            row = db.execute(
+                "SELECT * FROM weekly_drafts WHERE id = ? AND status = 'draft'",
+                (draft_id,),
+            ).fetchone()
+            if row is None or row["base_revision"] != self._revision(db):
+                return False
+            plan = WeeklyPlan.model_validate_json(row["plan"])
+            db.executemany(
+                """
+                INSERT INTO weekly_meal_slots(slot, day, draft_id, meal) VALUES (?, ?, ?, ?)
+                ON CONFLICT(slot) DO UPDATE SET draft_id = excluded.draft_id, meal = excluded.meal
+                """,
+                [
+                    (meal.key, meal.day.isoformat(), draft_id, meal.model_dump_json())
+                    for meal in plan.meals
+                ],
+            )
+            db.execute(
+                "UPDATE weekly_drafts SET status = 'approved' WHERE id = ?", (draft_id,)
+            )
+            db.execute("UPDATE weekly_meta SET revision = revision + 1 WHERE id = 1")
+            self._stock(
+                db,
+                json.loads(row["added_inventory"]),
+                (today or datetime.now(KST).date()).isoformat(),
+            )
+            db.executemany(
+                """
+                UPDATE weekly_purchases SET needed_on = ?
+                WHERE item = ? AND needed_on BETWEEN ? AND ?
+                """,
+                [
+                    (
+                        need.needed_on.isoformat(),
+                        normalized(need.name),
+                        plan.start.isoformat(),
+                        (plan.start + timedelta(days=6)).isoformat(),
+                    )
+                    for need in weekly_needs(plan, [])
+                ],
+            )
+            needs = [Need.model_validate(item) for item in json.loads(row["needs"])]
+            if needs:
+                self._outbox(
+                    db,
+                    f"shopping:{draft_id}",
+                    f"{format_needs(needs)}\n\n"
+                    f"담으려면 `주간 장보기 승인 {draft_id}`을 보내 주세요.",
+                )
+            self.store._log(
+                db,
+                f"{plan.start}:week",
+                "weekly_plan_approved",
+                {"meal_count": len(plan.meals)},
+            )
+            if summary := json.loads(row["change_summary"]):
+                self.store._log(
+                    db, f"{plan.start}:week", "weekly_change_approved", summary
+                )
+            return True
+
+    def approve_shopping(self, draft_id: int, *, today: date | None = None) -> bool:
+        with self.store.transaction(write=True) as db:
+            row = db.execute(
+                """
+                SELECT * FROM weekly_drafts WHERE id = ? AND status = 'approved'
+                AND shopping = 'pending'
+                """,
+                (draft_id,),
+            ).fetchone()
+            if row is None:
+                return False
+            plan = WeeklyPlan.model_validate_json(row["plan"])
+            count = db.execute(
+                "SELECT count(*) FROM weekly_meal_slots WHERE draft_id = ?", (draft_id,)
+            ).fetchone()[0]
+            if count != len(plan.meals):
+                return False
+            needs = [Need.model_validate(item) for item in json.loads(row["needs"])]
+            if not needs:
+                return False
+            self._stock(
+                db,
+                [need.name for need in needs],
+                (today or datetime.now(KST).date()).isoformat(),
+            )
+            db.executemany(
+                """
+                INSERT INTO weekly_purchases(item, display_name, needed_on) VALUES (?, ?, ?)
+                ON CONFLICT(item) DO UPDATE SET
+                    display_name = excluded.display_name,
+                    needed_on = min(weekly_purchases.needed_on, excluded.needed_on)
+                """,
+                [
+                    (normalized(need.name), need.name, need.needed_on.isoformat())
+                    for need in needs
+                ],
+            )
+            db.execute(
+                "UPDATE weekly_drafts SET shopping = 'approved' WHERE id = ?",
+                (draft_id,),
+            )
+            db.execute("UPDATE weekly_meta SET revision = revision + 1 WHERE id = 1")
+            self.store._log(
+                db,
+                f"{plan.start}:week",
+                "weekly_shopping_approved",
+                {"count": len(needs)},
+            )
+            return True
+
+    def ask_sunday(self, now: datetime) -> None:
+        local = now.astimezone(KST)
+        if local.weekday() != 6 or local.time() < time(21):
+            return
+        start = local.date() + timedelta(days=1)
+        due = datetime.combine(local.date(), time(21, 30), tzinfo=KST)
+        with self.store.transaction(write=True) as db:
+            row = db.execute(
+                "INSERT OR IGNORE INTO weekly_questions(start, due_at) VALUES (?, ?) RETURNING start",
+                (start.isoformat(), due.isoformat()),
+            ).fetchone()
+            if row is not None and local < due:
+                self._outbox(
+                    db,
+                    f"question:{start}",
+                    "**이번 주에 이미 정한 끼니가 있나요?**\n"
+                    "정해 둔 끼니를 `주간 확정: 목요일 저녁 유부초밥`처럼 적어 주세요. "
+                    "없다면 `주간 확정 없음`이라고 답해 주세요. 21:30까지 답이 없으면 초안을 만들어요.",
+                )
+            if row is not None:
+                self.store._log(db, f"{start}:week", "weekly_question_prepared", {})
+
+    def record_fixed_reply(
+        self, now: datetime, fixed: dict[str, str], excluded: dict[str, str]
+    ) -> bool:
+        local = now.astimezone(KST)
+        if local.weekday() != 6:
+            return False
+        start = local.date() + timedelta(days=1)
+        with self.store.transaction(write=True) as db:
+            row = db.execute(
+                """
+                UPDATE weekly_questions SET fixed = ?, excluded = ?, status = 'ready'
+                WHERE start = ? AND status = 'waiting' AND due_at > ?
+                RETURNING start
+                """,
+                (
+                    json.dumps(fixed, ensure_ascii=False),
+                    json.dumps(excluded, ensure_ascii=False),
+                    start.isoformat(),
+                    local.isoformat(),
+                ),
+            ).fetchone()
+            return row is not None
+
+    def take_question(self, now: datetime) -> WeeklyQuestion | None:
+        local = now.astimezone(KST)
+        lease = (local + timedelta(minutes=5)).isoformat()
+        with self.store.transaction(write=True) as db:
+            row = db.execute(
+                """
+                UPDATE weekly_questions SET status = 'generating', lease_until = ?
+                WHERE start = (SELECT start FROM weekly_questions WHERE
+                    status = 'ready' OR (status = 'waiting' AND due_at <= ?)
+                    OR (status = 'generating' AND lease_until <= ?)
+                    ORDER BY start LIMIT 1
+                )
+                RETURNING start, fixed, excluded
+                """,
+                (lease, local.isoformat(), local.isoformat()),
+            ).fetchone()
+            if row is None:
+                return None
+            return WeeklyQuestion(
+                date.fromisoformat(row["start"]),
+                json.loads(row["fixed"]),
+                json.loads(row["excluded"]),
+                lease,
+            )
+
+    def finish_question(self, question: WeeklyQuestion, succeeded: bool) -> None:
+        with self.store.transaction(write=True) as db:
+            db.execute(
+                """
+                UPDATE weekly_questions SET status = ?
+                WHERE start = ? AND status = 'generating' AND lease_until = ?
+                """,
+                (
+                    "done" if succeeded else "failed",
+                    question.start.isoformat(),
+                    question.lease_until,
+                ),
+            )
+            if not succeeded:
+                self.store._log(
+                    db,
+                    f"{question.start}:week",
+                    "held",
+                    {
+                        "source": "weekly_plan",
+                        "reason": "주간 계획을 검증하지 못했어요.",
+                    },
+                )
+
+    def take_notice(self) -> tuple[int, str] | None:
+        with self.store.transaction(write=True) as db:
+            row = db.execute(
+                """
+                UPDATE weekly_notices SET state = 'sending'
+                WHERE id = (SELECT id FROM weekly_notices WHERE state = 'pending' ORDER BY id LIMIT 1)
+                RETURNING id, content
+                """
+            ).fetchone()
+        return (row["id"], row["content"]) if row is not None else None
+
+    def finish_notice(self, notice_id: int, succeeded: bool) -> None:
+        with self.store.transaction(write=True) as db:
+            db.execute(
+                "UPDATE weekly_notices SET state = ? WHERE id = ? AND state = 'sending'",
+                ("sent" if succeeded else "failed", notice_id),
+            )

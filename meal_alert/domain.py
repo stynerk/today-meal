@@ -36,7 +36,7 @@ class StrictModel(BaseModel):
 
 
 class Pantry(StrictModel):
-    confirmed: list[ShortText]
+    confirmed: list[ShortText] = Field(default_factory=list)
     uncertain: list[ShortText] = Field(default_factory=list)
     freezer: list[ShortText] = Field(default_factory=list)
 
@@ -53,7 +53,7 @@ class Skip(StrictModel):
 
 
 class Household(StrictModel):
-    pantry: Pantry
+    pantry: Pantry = Field(default_factory=Pantry)
     preferences: list[Line]
     upcoming_needs: list[Need] = Field(default_factory=list)
     skip_meals: list[Skip] = Field(default_factory=list)

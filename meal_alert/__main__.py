@@ -4,13 +4,14 @@ import json
 import logging
 import os
 import sqlite3
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import discord
 from langchain.chat_models import init_chat_model
 
+from .decision import DecisionError
 from .discord_bot import MealBot
 from .domain import Household, MealEvent, breakfast_reminder_at
 from .export_traces import CASES, DEFAULT_OUTPUT, ExportError, export_traces
@@ -27,6 +28,8 @@ from .replay_household import HOUSEHOLD_SCENARIO, run_household_replay
 from .service import MealService
 from .state import Store
 from .trial_draft import trial_draft
+from .weekly_changes import WeeklyChangeError, propose_weekly_change
+from .weekly_plan import replay_weekly_model, weekly_needs
 
 
 class ConfigurationError(Exception):
@@ -49,17 +52,8 @@ def parse_id(name: str) -> int:
     return int(value)
 
 
-def config() -> tuple[str, int, int, str]:
-    required = (
-        "DISCORD_BOT_TOKEN",
-        "DISCORD_CHANNEL_ID",
-        "DISCORD_OWNER_ID",
-        "MEAL_MODEL",
-    )
-    missing = [name for name in required if not os.environ.get(name, "").strip()]
-    if missing:
-        raise ConfigurationError("필수 환경변수 없음: " + ", ".join(missing))
-    model = os.environ["MEAL_MODEL"].strip()
+def configured_model() -> str:
+    model = os.environ.get("MEAL_MODEL", "").strip()
     provider = model.partition(":")[0]
     keys = {
         "openai": "OPENAI_API_KEY",
@@ -73,6 +67,20 @@ def config() -> tuple[str, int, int, str]:
     key = keys[provider]
     if not os.environ.get(key, "").strip():
         raise ConfigurationError(f"모델 인증 환경변수 없음: {key}")
+    return model
+
+
+def config() -> tuple[str, int, int, str]:
+    required = (
+        "DISCORD_BOT_TOKEN",
+        "DISCORD_CHANNEL_ID",
+        "DISCORD_OWNER_ID",
+        "MEAL_MODEL",
+    )
+    missing = [name for name in required if not os.environ.get(name, "").strip()]
+    if missing:
+        raise ConfigurationError("필수 환경변수 없음: " + ", ".join(missing))
+    model = configured_model()
     return (
         os.environ["DISCORD_BOT_TOKEN"],
         parse_id("DISCORD_CHANNEL_ID"),
@@ -134,6 +142,88 @@ async def replay(
     )
 
 
+def fixed_dinners(values: list[str]) -> dict[str, str]:
+    dinners = {}
+    for value in values:
+        day_text, separator, menu = value.partition("=")
+        try:
+            day = date.fromisoformat(day_text)
+        except ValueError as exc:
+            raise ConfigurationError(
+                "확정 저녁은 YYYY-MM-DD=메뉴로 입력하세요."
+            ) from exc
+        key = f"{day}:dinner"
+        title = menu.strip()
+        if (
+            not separator
+            or not (1 <= len(title) <= 40)
+            or title != " ".join(title.split())
+        ):
+            raise ConfigurationError("확정 저녁은 YYYY-MM-DD=메뉴 한 줄로 입력하세요.")
+        if key in dinners and dinners[key] != title:
+            raise ConfigurationError(
+                "같은 날짜에 두 가지 확정 저녁을 지정할 수 없어요."
+            )
+        dinners[key] = title
+    return dinners
+
+
+def table_cell(value: str) -> str:
+    return " ".join(value.split()).replace("|", "\\|")
+
+
+def run_weekly_plan(args: argparse.Namespace, data_dir: Path) -> int:
+    if bool(args.change) != bool(args.change_on) or (args.change and not args.replay):
+        raise ConfigurationError(
+            "재배치는 --replay와 --change-on, --change를 함께 지정하세요."
+        )
+    fixed = fixed_dinners(args.fixed_dinner)
+    if args.replay:
+        data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        model = replay_weekly_model(args.start)
+        household = SAMPLE
+        database = "replay.sqlite3"
+    else:
+        household = read_household(data_dir)
+        model = init_chat_model(configured_model(), timeout=120, max_retries=1)
+        database = "meal-alert.sqlite3"
+    store = Store(external_path(data_dir / database))
+    mode = "replay" if args.replay else "live"
+    service = MealService(store, household, lambda _event, _alternate: model, mode=mode)
+    try:
+        draft_id, plan = service.create_weekly_draft(args.start, fixed)
+    except DecisionError as exc:
+        raise ConfigurationError(str(exc)) from exc
+    if args.replay:
+        print("가상 데이터 · Discord 발송 없음")
+    print(f"주간 계획 초안 {draft_id} · {plan.start}~{plan.start + timedelta(days=6)}")
+    print("| 날짜 | 끼니 | 메뉴 | 늦잠 세트 |\n|---|---|---|---|")
+    for meal in plan.meals:
+        kind = "아침" if meal.meal == "breakfast" else "저녁"
+        title = table_cell(meal.menu or "건너뜀")
+        backup = table_cell(", ".join(meal.backup))
+        print(f"| {meal.day} | {kind} | {title} | {backup} |")
+    approved = service.weekly.approved_inventory(plan.start)
+    print("\n장보기 후보")
+    for item in weekly_needs(plan, approved):
+        print(f"- {item.needed_on} {item.name}")
+    if args.change:
+        try:
+            change = propose_weekly_change(plan, args.change, args.change_on, approved)
+        except WeeklyChangeError as exc:
+            raise ConfigurationError(str(exc)) from exc
+        if change is None:
+            raise ConfigurationError("지원하는 주간 계획 재배치 문장을 입력하세요.")
+        store.log(f"weekly:{plan.start}", "weekly_change_proposed", **change.trace)
+        print("\n가상 재배치와 판단 기록")
+        print(json.dumps(change.trace, ensure_ascii=False))
+    elif not args.replay:
+        print(
+            f"Discord에서 ‘주간 계획 승인 {draft_id}’과 ‘주간 장보기 승인 {draft_id}’을 각각 확인할 수 있어요."
+        )
+    return 0
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="가족 식단 알리미")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -167,6 +257,21 @@ def parse_args() -> argparse.Namespace:
         "export-traces", help=f"제출용 가상 재생 기록 {len(CASES)}개 내보내기"
     )
     export.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
+    weekly = commands.add_parser(
+        "weekly-plan", help="7일치 아침·저녁 계획 초안을 바로 생성"
+    )
+    weekly.add_argument("--start", type=date.fromisoformat, required=True)
+    weekly.add_argument("--data-dir", type=Path, required=True)
+    weekly.add_argument(
+        "--fixed-dinner", action="append", default=[], metavar="DATE=MENU"
+    )
+    weekly.add_argument(
+        "--replay", action="store_true", help="키 없이 가상 입력으로 재생"
+    )
+    weekly.add_argument("--change", help="가상 재배치 요청")
+    weekly.add_argument(
+        "--change-on", type=date.fromisoformat, help="가상 재배치 요청일"
+    )
     return parser.parse_args()
 
 
@@ -182,6 +287,8 @@ def main() -> int:
             )
             return 0
         data_dir = external_path(args.data_dir)
+        if args.command == "weekly-plan":
+            return run_weekly_plan(args, data_dir)
         if args.command == "replay":
             data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             return asyncio.run(replay(args.at, args.scenario, data_dir))
@@ -214,10 +321,14 @@ def main() -> int:
                 "로컬 입력과 필수 환경변수를 확인했습니다. Discord·모델 연결은 확인하지 않았습니다."
             )
             return 0
-        model = init_chat_model(model_name, timeout=25, max_retries=1)
+        model = init_chat_model(model_name, timeout=120, max_retries=1)
         store = Store(external_path(data_dir / "meal-alert.sqlite3"))
         service = MealService(
-            store, household, lambda _event, _alternate: model, mode="live"
+            store,
+            household,
+            lambda _event, _alternate: model,
+            mode="live",
+            weekly_mode=True,
         )
         MealBot(service, channel_id, owner_id).run(token, log_handler=None)
         return 0
