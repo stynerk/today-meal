@@ -299,6 +299,31 @@ class BoardService:
             return "노션 보드에서 담당이 정해졌어요."
         return None
 
+    def assignment(self, event: MealEvent) -> str:
+        matches = [
+            row
+            for row in self.client.read_board(
+                since=event.meal_date, through=event.meal_date
+            )
+            if row.key == event.key
+        ]
+        if len(matches) != 1:
+            raise NotionBoardError("끼니 담당을 확정할 수 없어요.")
+        row = matches[0]
+        if row.status == "외식":
+            return "away"
+        if row.owner == "H" + "J":
+            return "owner"
+        if row.owner == "배우자":
+            return "spouse"
+        if any(
+            parsed[0]
+            for comment in row.comments
+            if (parsed := classify_comment(comment, self.members))
+        ):
+            return "unknown"
+        return "unassigned"
+
     def feedback(self, start: date) -> list[str]:
         with self.store.transaction() as db:
             rows = db.execute(
