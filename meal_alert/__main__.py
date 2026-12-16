@@ -17,7 +17,8 @@ from .discord_bot import MealBot
 from .domain import KST, Household, MealEvent, breakfast_reminder_at
 from .export_traces import CASES, DEFAULT_OUTPUT, ExportError, export_traces
 from .kakao_notices import KakaoNotices, validate_board_url
-from .kakao_self import KakaoSelf, read_values, validate_env_file
+from .kakao_login import KakaoLoginError, kakao_login
+from .kakao_self import KakaoError, KakaoSelf, read_values, validate_env_file
 from .notion_board import NotionBoard, NotionBoardError
 from .replay import (
     CORRECTION_SAMPLE,
@@ -157,6 +158,45 @@ def configured_kakao(
         raise ConfigurationError(
             "카카오 비공개 .env 경로·권한과 노션 HTTPS 주소를 확인하세요."
         ) from None
+
+
+def kakao_env_path() -> Path:
+    env_file = os.environ.get("KAKAO_ENV_FILE", "").strip()
+    if not env_file:
+        raise ConfigurationError("KAKAO_ENV_FILE에 카카오 비공개 .env 경로를 지정하세요.")
+    path = Path(env_file).expanduser()
+    try:
+        if path.is_symlink():
+            raise ValueError
+        return external_path(path)
+    except (ConfigurationError, OSError, ValueError):
+        raise ConfigurationError(
+            "카카오 비공개 .env는 저장소 밖의 일반 파일이어야 합니다."
+        ) from None
+
+
+def run_kakao_login(test_send: bool) -> int:
+    path = kakao_env_path()
+    board_url = os.environ.get("KAKAO_BOARD_URL", "").strip()
+    if test_send:
+        try:
+            board_url = validate_board_url(board_url)
+        except ValueError:
+            raise ConfigurationError(
+                "시험 발송에는 KAKAO_BOARD_URL(노션 보드 HTTPS 주소)이 필요합니다."
+            ) from None
+    try:
+        kakao_login(path)
+    except KakaoLoginError as exc:
+        raise ConfigurationError(str(exc)) from None
+    if test_send:
+        try:
+            KakaoSelf(path).send("식단 알리미 카카오 연결 시험이에요.", board_url)
+        except KakaoError:
+            print("토큰은 저장했지만 시험 메시지를 보내지 못했어요.")
+            return 1
+        print("본인 카카오톡으로 시험 메시지를 보냈어요.")
+    return 0
 
 
 def print_json(lines: list[dict[str, Any]]) -> None:
@@ -389,6 +429,12 @@ def parse_args() -> argparse.Namespace:
     )
     kakao.add_argument("--data-dir", type=Path, required=True)
     kakao.add_argument("--failure", choices=("send", "refresh"))
+    login = commands.add_parser(
+        "kakao-login", help="카카오 로그인 후 본인 메시지 토큰을 비공개 .env에 저장"
+    )
+    login.add_argument(
+        "--test-send", action="store_true", help="저장 뒤 본인 카카오톡으로 시험 메시지 한 통"
+    )
     retry = commands.add_parser(
         "model-failure-replay", help="모델 호출 실패와 90초 후 재시도를 가상으로 재생"
     )
@@ -411,6 +457,8 @@ def main() -> int:
                 f"제출용 가상 재생 기록 {len(CASES)}개를 Markdown과 JSON으로 내보냈습니다."
             )
             return 0
+        if args.command == "kakao-login":
+            return run_kakao_login(args.test_send)
         data_dir = external_path(args.data_dir)
         if args.command == "weekly-plan":
             return run_weekly_plan(args, data_dir)
