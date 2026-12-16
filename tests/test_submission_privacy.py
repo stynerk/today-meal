@@ -12,7 +12,7 @@ from meal_alert.weekly_plan import generate_weekly_plan, replay_weekly_model
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC_DIRECTORIES = ("meal_alert", "tests", "examples", "docs/reference/replay-traces")
 PUBLIC_TEXT_SUFFIXES = {".py", ".html", ".css", ".js", ".json", ".md"}
-NOTION_HOST = r"(?:[a-z0-9-]+\.)*notion\.(?:so|site)(?::\d+)?"
+NOTION_HOST = r"(?:[a-z0-9-]+\.)*notion\.(?:so|site)\.?(?::\d+)?"
 IDENTIFIERS = {
     "known project alias": re.compile(
         r"(?a:\b(?:[H][J]|[T]ony|[C]ap|[R]eed|[s]tynerk)\b)"
@@ -41,6 +41,9 @@ class SubmissionPrivacyTests(unittest.TestCase):
             f"https://www.{notion_so}/workspace/weekly-board",
             f"https://workspace.{notion_site}/weekly-board",
             f"https://workspace.{notion_site}/",
+            f"https://workspace.{notion_site}:443/",
+            f"https://workspace.{notion_site}./",
+            f"https://workspace.{notion_site}.:443/",
             f"https://{notion_site}",
             f"https://{notion_so}/?p=sample",
             f"workspace.{notion_site}/weekly-board",
@@ -51,6 +54,7 @@ class SubmissionPrivacyTests(unittest.TestCase):
             "https://developers.notion.com/guides/get-started",
             "https://example.com/weekly-board",
             f"https://{notion_so}.example.com/weekly-board",
+            f"https://workspace.{notion_site}.example.com:443/",
             f"https://fake-{notion_site}.example.com/weekly-board",
             notion_so,
         ):
