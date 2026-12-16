@@ -214,6 +214,8 @@ class MealBot(discord.Client):
     async def setup_hook(self) -> None:
         self.add_dynamic_items(MealButton, HouseholdButton)
         self.meal_timer.start()
+        if self.meals.board:
+            self.board_timer.start()
 
     async def send_weekly_notices(self, channel: discord.TextChannel) -> None:
         while notice := await asyncio.to_thread(self.meals.weekly.take_notice):
@@ -264,6 +266,10 @@ class MealBot(discord.Client):
         now = datetime.now(KST)
         if kind in ("menu", "shopping", BREAKFAST_REMINDER):
             event = MealEvent.model_validate(message["payload"]["event"])
+            if kind in ("menu", BREAKFAST_REMINDER) and self.meals.board:
+                reason = await asyncio.to_thread(self.meals.board.hold_reason, event)
+                if reason:
+                    raise DeliverySkipped(reason)
             if self.meals.mode == "live":
                 if kind == BREAKFAST_REMINDER:
                     at = breakfast_reminder_at(now)
@@ -412,6 +418,32 @@ class MealBot(discord.Client):
         except ChannelUnavailable as exc:
             log.warning("Discord 채널 설정 확인 필요. %s", exc)
 
+    @tasks.loop(seconds=10)
+    async def board_timer(self) -> None:
+        board = self.meals.board
+        if not self.is_ready() or board is None:
+            return
+        try:
+            await asyncio.to_thread(board.poll, datetime.now(KST))
+            channel = self.private_channel()
+            while notice := await asyncio.to_thread(board.take_notice):
+                ident, content = notice
+                sent = False
+                try:
+                    await channel.send(content)
+                    sent = True
+                finally:
+                    await asyncio.to_thread(board.finish_notice, ident, sent)
+        except ChannelUnavailable:
+            return
+        except Exception as exc:  # noqa: BLE001 — keep provider errors and private input out of logs.
+            log.warning("노션 보드 처리 보류 (%s)", type(exc).__name__)
+
+    @board_timer.before_loop
+    async def wait_for_board(self) -> None:
+        await self.wait_until_ready()
+
     async def close(self) -> None:
         self.meal_timer.cancel()
+        self.board_timer.cancel()
         await super().close()
