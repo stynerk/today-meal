@@ -9,6 +9,7 @@ from discord.ext import tasks
 
 from .delivery import DeliverySkipped, dispatch_pending
 from .domain import KST, MealEvent, breakfast_reminder_at
+from .kakao_notices import KakaoFailure
 from .service import MealService, ProposalUnavailable, format_breakfast_reminder
 from .state import BREAKFAST_REMINDER, REMINDER_HELD, Action
 
@@ -210,12 +211,15 @@ class MealBot(discord.Client):
         self.meals = meals
         self.channel_id = channel_id
         self.owner_id = owner_id
+        self.kakao_warning: str | None = None
 
     async def setup_hook(self) -> None:
         self.add_dynamic_items(MealButton, HouseholdButton)
         self.meal_timer.start()
         if self.meals.board:
             self.board_timer.start()
+        if self.meals.kakao:
+            self.kakao_timer.start()
 
     async def send_weekly_notices(self, channel: discord.TextChannel) -> None:
         while notice := await asyncio.to_thread(self.meals.weekly.take_notice):
@@ -414,9 +418,15 @@ class MealBot(discord.Client):
     async def wait_for_channel(self) -> None:
         await self.wait_until_ready()
         try:
-            self.private_channel()
+            channel = self.private_channel()
+            if self.kakao_warning:
+                await channel.send(
+                    f"카카오톡 알림 설정을 확인해 주세요. {self.kakao_warning}"
+                )
         except ChannelUnavailable as exc:
             log.warning("Discord 채널 설정 확인 필요. %s", exc)
+        except (discord.HTTPException, OSError):
+            log.warning("카카오 설정 문제를 Discord에 알리지 못했어요.")
 
     @tasks.loop(seconds=10)
     async def board_timer(self) -> None:
@@ -443,7 +453,26 @@ class MealBot(discord.Client):
     async def wait_for_board(self) -> None:
         await self.wait_until_ready()
 
+    @tasks.loop(seconds=10)
+    async def kakao_timer(self) -> None:
+        kakao = self.meals.kakao
+        if not self.is_ready() or kakao is None:
+            return
+        try:
+            await asyncio.to_thread(self.meals.queue_kakao_at, datetime.now(KST))
+            while result := await asyncio.to_thread(
+                kakao.deliver_one, datetime.now(KST)
+            ):
+                if isinstance(result, KakaoFailure):
+                    try:
+                        await self.private_channel().send(result.discord_text)
+                    except (ChannelUnavailable, discord.HTTPException, OSError):
+                        log.warning("카카오 알림 실패를 Discord에 알리지 못했어요.")
+        except Exception as exc:  # noqa: BLE001 — never expose provider data or stop later reminders.
+            log.warning("카카오 알림 처리 보류 (%s)", type(exc).__name__)
+
     async def close(self) -> None:
         self.meal_timer.cancel()
         self.board_timer.cancel()
+        self.kakao_timer.cancel()
         await super().close()

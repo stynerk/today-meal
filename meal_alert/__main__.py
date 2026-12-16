@@ -16,6 +16,8 @@ from .decision import DecisionError
 from .discord_bot import MealBot
 from .domain import Household, MealEvent, breakfast_reminder_at
 from .export_traces import CASES, DEFAULT_OUTPUT, ExportError, export_traces
+from .kakao_notices import KakaoNotices, validate_board_url
+from .kakao_self import KakaoSelf, read_values, validate_env_file
 from .notion_board import NotionBoard, NotionBoardError
 from .replay import (
     CORRECTION_SAMPLE,
@@ -28,6 +30,7 @@ from .replay import (
 )
 from .replay_board import run_board_replay
 from .replay_household import HOUSEHOLD_SCENARIO, run_household_replay
+from .replay_kakao import run_kakao_replay
 from .service import MealService
 from .state import Store
 from .trial_draft import trial_draft
@@ -120,6 +123,32 @@ def read_household(data_dir: Path) -> Path:
             "데이터 디렉터리의 household.json을 읽거나 검증하지 못했습니다."
         ) from exc
     return path
+
+
+def configured_kakao(
+    board: NotionBoard | None, *, check: bool = False
+) -> tuple[KakaoSelf, str] | None:
+    env_file = os.environ.get("KAKAO_ENV_FILE", "").strip()
+    board_url = os.environ.get("KAKAO_BOARD_URL", "").strip()
+    if not (env_file or board_url):
+        return None
+    if not env_file or not board_url or board is None:
+        raise ConfigurationError(
+            "카카오 .env 경로, 노션 보드 주소와 노션 연결을 확인하세요."
+        )
+    path = Path(env_file).expanduser()
+    try:
+        if path.is_symlink():
+            raise ValueError
+        path = external_path(path)
+        validate_env_file(path)
+        if check:
+            read_values(path)
+        return KakaoSelf(path), validate_board_url(board_url)
+    except (ConfigurationError, OSError, ValueError):
+        raise ConfigurationError(
+            "카카오 비공개 .env 경로·권한과 노션 HTTPS 주소를 확인하세요."
+        ) from None
 
 
 def print_json(lines: list[dict[str, Any]]) -> None:
@@ -310,6 +339,11 @@ def parse_args() -> argparse.Namespace:
         "board-replay", help="가상 노션 보드 동기화와 판단 재생"
     )
     board.add_argument("--data-dir", type=Path, required=True)
+    kakao = commands.add_parser(
+        "kakao-replay", help="가상 카카오 발송과 Discord 실패 알림 재생"
+    )
+    kakao.add_argument("--data-dir", type=Path, required=True)
+    kakao.add_argument("--failure", choices=("send", "refresh"))
     return parser.parse_args()
 
 
@@ -331,6 +365,11 @@ def main() -> int:
             data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             return run_board_replay(
                 Store(external_path(data_dir / "replay.sqlite3")), SAMPLE
+            )
+        if args.command == "kakao-replay":
+            data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            return run_kakao_replay(
+                Store(external_path(data_dir / "replay.sqlite3")), SAMPLE, args.failure
             )
         if args.command == "replay":
             data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -360,6 +399,14 @@ def main() -> int:
         household = read_household(data_dir)
         token, channel_id, owner_id, model_name = config()
         board = configured_board()
+        kakao_config = None
+        kakao_warning = None
+        try:
+            kakao_config = configured_kakao(board, check=args.command == "check")
+        except ConfigurationError as exc:
+            if args.command == "check":
+                raise
+            kakao_warning = str(exc)
         if args.command == "check":
             print(
                 "로컬 입력과 필수 환경변수를 확인했습니다. Discord·모델 연결은 확인하지 않았습니다."
@@ -367,6 +414,10 @@ def main() -> int:
             return 0
         model = init_chat_model(model_name, timeout=120, max_retries=1)
         store = Store(external_path(data_dir / "meal-alert.sqlite3"))
+        kakao = None
+        if kakao_config:
+            sender, board_url = kakao_config
+            kakao = KakaoNotices(store, board_url, sender.send)
         service = MealService(
             store,
             household,
@@ -375,8 +426,11 @@ def main() -> int:
             weekly_mode=True,
             board=board,
             board_members=os.environ.get("NOTION_BOARD_MEMBER_IDS", "").split(","),
+            kakao=kakao,
         )
-        MealBot(service, channel_id, owner_id).run(token, log_handler=None)
+        bot = MealBot(service, channel_id, owner_id)
+        bot.kakao_warning = kakao_warning
+        bot.run(token, log_handler=None)
         return 0
     except ExportError as exc:
         print(f"내보내기 실패: {exc}")

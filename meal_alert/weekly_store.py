@@ -3,11 +3,14 @@
 import json
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .domain import KST, Need, normalized
 from .state import Store
 from .weekly_plan import PlannedMeal, WeeklyPlan, weekly_needs
+
+if TYPE_CHECKING:
+    from .kakao_notices import KakaoNotices
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS weekly_meta (
@@ -386,7 +389,14 @@ class WeeklyStore:
             [(normalized(name), name, stocked_from) for name in names],
         )
 
-    def approve_plan(self, draft_id: int, *, today: date | None = None) -> bool:
+    def approve_plan(
+        self,
+        draft_id: int,
+        *,
+        today: date | None = None,
+        kakao: "KakaoNotices | None" = None,
+        approved_at: datetime | None = None,
+    ) -> bool:
         with self.store.transaction(write=True) as db:
             row = db.execute(
                 "SELECT * FROM weekly_drafts WHERE id = ? AND status = 'draft'",
@@ -430,6 +440,10 @@ class WeeklyStore:
                 ],
             )
             needs = [Need.model_validate(item) for item in json.loads(row["needs"])]
+            if kakao is not None:
+                kakao.queue_week(
+                    db, draft_id, plan, needs, approved_at or datetime.now(KST)
+                )
             if needs:
                 self._outbox(
                     db,

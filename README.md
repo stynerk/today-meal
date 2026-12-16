@@ -178,3 +178,26 @@ board_replay_dir="$(mktemp -d)"
 ```
 
 운영 호스트에는 내부 연결의 토큰을 `NOTION_TOKEN`, `주간 계획`의 데이터 소스 ID를 `NOTION_DATA_SOURCE_ID`로 설정합니다. 댓글을 반영할 가족 계정 ID는 `NOTION_BOARD_MEMBER_IDS`에 쉼표로 구분해 설정합니다. 값은 호스트의 비공개 환경 파일에 둡니다. [노션 데이터 소스 ID 확인 방법](https://developers.notion.com/guides/get-started/upgrade-guide-2025-09-03)
+
+## 11. 카카오톡 알림
+
+- 주간 계획 승인 시 끼니별 메뉴, 승인 날짜까지 필요한 장보기 후보, 노션 보드 버튼을 보냅니다. 22:00에는 다음 날 아침을, 07:30과 17:30에는 당일 아침과 저녁을 보냅니다. 끼니 알림에 조리 시간과 순서가 포함됩니다. 기본 텍스트 템플릿의 200자 한도에 맞춰 긴 내용은 여러 메시지로 나뉩니다. [카카오 메시지 템플릿](https://developers.kakao.com/docs/ko/message-template/default#text)
+- 끼니 시각에 노션 보드의 담당을 확인하고 해당 담당에게 보냅니다. 보드를 읽지 못했거나 외식이거나 수신자를 특정할 수 없는 담당 댓글은 보류합니다. 07:30 카카오 알림의 담당과 메뉴는 그 시점의 보드와 승인 계획을 따릅니다. 전날 Discord에서 건너뛰면 그 아침도 보류합니다.
+- 실전에서는 본인 계정의 나와의 채팅방으로 보냅니다. 배우자는 가상 재생에 등장하고, 실전에서는 기존 부부 단톡방에 고정한 보드 링크를 사용합니다.
+- 발송 또는 토큰 갱신이 실패하면 Discord에 알리고 해당 카카오 알림의 남은 내용을 건너뜁니다. 재시작 시 발송 여부가 불명확하거나 유효 시각을 넘긴 알림은 다시 보내지 않습니다. 결정과 실제로 전송된 내용은 로컬 판단 기록에 남습니다.
+
+### 카카오 연결 설정
+
+1. 카카오 앱에 카카오 로그인 및 **카카오톡 메시지 전송** 동의 항목(`talk_message`)을 설정하고, 본인 계정으로 로그인해 토큰을 발급받습니다. **제품 링크 관리 → 웹 도메인**에 노션 보드 주소의 호스트를 등록합니다. [카카오 나에게 보내기](https://developers.kakao.com/docs/ko/kakaotalk-message/rest-api#send-me) · [카카오 로그인 REST API](https://developers.kakao.com/docs/ko/kakaologin/rest-api)
+2. 맥미니의 저장소 밖에 카카오 전용 `.env` 파일을 만들고 파일 권한을 `chmod 600`으로 설정합니다. `KAKAO_REST_API_KEY`와 `KAKAO_REFRESH_TOKEN`, 사용 가능한 `KAKAO_ACCESS_TOKEN`이 있으면 함께 적습니다. 앱에서 클라이언트 시크릿을 사용하면 `KAKAO_CLIENT_SECRET`도 같은 파일에 적습니다. 토큰 갱신으로 받은 값은 이 파일에 저장합니다.
+3. 기존 Discord와 노션 연결을 설정한 실행 호스트에서 `KAKAO_ENV_FILE`에 비공개 파일의 절대 경로를, `KAKAO_BOARD_URL`에 공유할 노션 보드의 HTTPS 주소를 지정합니다. 운영 명령은 6절과 같습니다. 이 두 설정을 생략한 환경은 Discord 경로만 실행합니다.
+
+### 키 없는 재생
+
+```sh
+kakao_replay_dir=$(mktemp -d)
+.venv/bin/python -m meal_alert kakao-replay --data-dir "$kakao_replay_dir"
+.venv/bin/python -m meal_alert history --replay --data-dir "$kakao_replay_dir"
+.venv/bin/python -m meal_alert kakao-replay --data-dir "$(mktemp -d)" --failure send
+.venv/bin/python -m meal_alert kakao-replay --data-dir "$(mktemp -d)" --failure refresh
+```

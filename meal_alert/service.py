@@ -18,9 +18,12 @@ from .domain import (
     MealProposal,
     Need,
     Pantry,
+    breakfast_reminder_at,
     normalized,
 )
 from .household_updates import classify
+from .kakao_notices import RECIPIENTS, KakaoNotices, Recipient
+from .notion_board import NotionBoardError
 from .state import Action, Store
 from .weekly_changes import (
     WeeklyChangeError,
@@ -138,6 +141,7 @@ class MealService:
         weekly_mode: bool = False,
         board: BoardClient | None = None,
         board_members: Iterable[str] = (),
+        kakao: KakaoNotices | None = None,
     ):
         self.store = store
         self.household_path = household_path
@@ -146,6 +150,7 @@ class MealService:
         self.weekly_mode = weekly_mode
         self.weekly = WeeklyStore(store)
         self.board = BoardService(store, board, board_members) if board else None
+        self.kakao = kakao
 
     def household(self) -> Household:
         return Household.model_validate_json(
@@ -247,6 +252,61 @@ class MealService:
                 }
         return self.store.queue_breakfast_reminder(
             when, mode=self.mode, unavailable=unavailable, approved_plan=approved_plan
+        )
+
+    def queue_kakao_at(self, now: datetime) -> None:
+        if self.kakao is None:
+            return
+        reminder = breakfast_reminder_at(now)
+        event = (
+            MealEvent.breakfast_for(reminder.date())
+            if reminder
+            else MealEvent.matching(now)
+        )
+        if event is None:
+            return
+        at = reminder or event.scheduled_at
+        if self.kakao.meal_recorded(event.key, at):
+            return
+        planned = self.weekly.meal_for(event.meal_date, event.meal)
+        recipients: tuple[Recipient, ...] = RECIPIENTS
+        reason = None
+        if planned is None or planned.proposal is None:
+            reason = "승인된 주간 계획에 조리할 메뉴가 없어요."
+        elif self.store.household_updates().hold_reason(event):
+            reason = "이미 확인한 끼니 일정이에요."
+        elif reminder and self.store.latest_proposal_state(event.key) == "skipped":
+            reason = "전날 아침 제안에서 건너뛰기를 골랐어요."
+        else:
+            try:
+                if any(
+                    skip.date == event.meal_date and skip.meal == event.meal
+                    for skip in self.household().skip_meals
+                ):
+                    reason = "이미 정한 끼니예요."
+            except (OSError, ValueError):
+                reason = "끼니 알림에 필요한 로컬 설정을 읽지 못했어요."
+        if reason is None and self.board:
+            try:
+                assignment = self.board.assignment(event)
+            except NotionBoardError:
+                assignment = "unavailable"
+            if assignment == "away":
+                reason = "노션 보드에 외식으로 표시된 끼니예요."
+            elif assignment == "unknown":
+                reason = "담당을 맡겠다는 댓글의 수신자를 확인하지 못했어요."
+            elif assignment == "owner":
+                recipients = ("owner",)
+            elif assignment == "spouse":
+                recipients = ("spouse",)
+            elif assignment == "unavailable":
+                reason = "노션 보드에서 끼니 담당을 확인하지 못했어요."
+        self.kakao.queue_meal(
+            event.key,
+            at,
+            planned,
+            () if reason else recipients,
+            reason,
         )
 
     def create_weekly_draft(
@@ -351,12 +411,14 @@ class MealService:
         content = text.strip()
         if match := re.fullmatch(r"주간 (계획|장보기) 승인 (\d{1,9})", content):
             kind, draft = match.groups()
-            operation = (
-                self.weekly.approve_plan
+            approved = (
+                self.weekly.approve_plan(
+                    int(draft), today=today, kakao=self.kakao, approved_at=now
+                )
                 if kind == "계획"
-                else self.weekly.approve_shopping
+                else self.weekly.approve_shopping(int(draft), today=today)
             )
-            if operation(int(draft), today=today):
+            if approved:
                 return (
                     "주간 식단을 승인했어요."
                     if kind == "계획"

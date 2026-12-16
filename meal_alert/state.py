@@ -216,6 +216,14 @@ class Store:
             ).fetchone()
         return row["state"] if row is not None else None
 
+    def latest_proposal_state(self, slot: str) -> str | None:
+        with self.transaction() as db:
+            row = db.execute(
+                "SELECT state FROM proposals WHERE slot = ? ORDER BY id DESC LIMIT 1",
+                (slot,),
+            ).fetchone()
+        return row["state"] if row is not None else None
+
     def previous(self, key: str) -> tuple[list[dict[str, str]], list[str], set[str]]:
         with self.transaction() as db:
             prior = db.execute("""
