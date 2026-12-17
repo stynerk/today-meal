@@ -244,7 +244,8 @@ class ModelFailureTests(unittest.IsolatedAsyncioTestCase):
             (429, "quota"),
             (504, "network"),
             (503, "provider"),
-            (400, "other"),
+            (400, "request"),
+            (418, "other"),
         ):
             error = RuntimeError("private response")
             error.status_code = code  # type: ignore[attr-defined]

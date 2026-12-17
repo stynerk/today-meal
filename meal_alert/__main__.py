@@ -19,6 +19,7 @@ from .export_traces import CASES, DEFAULT_OUTPUT, ExportError, export_traces
 from .kakao_login import KakaoLoginError, kakao_login
 from .kakao_notices import KakaoNotices, validate_board_url
 from .kakao_self import KakaoError, KakaoSelf, read_values, validate_env_file
+from .model_setup import adapt_model
 from .notion_board import NotionBoard, NotionBoardError
 from .replay import (
     CORRECTION_SAMPLE,
@@ -285,8 +286,11 @@ def run_weekly_plan(args: argparse.Namespace, data_dir: Path) -> int:
         household = read_household(data_dir)
         board = configured_board()
         name = configured_model()
-        model = init_chat_model(
-            name, timeout=120, max_retries=initial_model_attempts(name)
+        model = adapt_model(
+            name,
+            init_chat_model(
+                name, timeout=120, max_retries=initial_model_attempts(name)
+            ),
         )
         database = "meal-alert.sqlite3"
     store = Store(external_path(data_dir / database))
@@ -538,8 +542,13 @@ def main() -> int:
                 "로컬 입력과 필수 환경변수를 확인했습니다. Discord·모델 연결은 확인하지 않았습니다."
             )
             return 0
-        model = init_chat_model(
-            model_name, timeout=120, max_retries=initial_model_attempts(model_name)
+        model = adapt_model(
+            model_name,
+            init_chat_model(
+                model_name,
+                timeout=120,
+                max_retries=initial_model_attempts(model_name),
+            ),
         )
         store = Store(external_path(data_dir / "meal-alert.sqlite3"))
         kakao = None
