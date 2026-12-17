@@ -1,84 +1,86 @@
 # 가족 식단 알리미
 
-**초등·미취학 자녀를 둔 맞벌이 부모의 일주일 식단과 장보기 계획을 준비하는 비서입니다.**
+**맞벌이 부모가 아이의 일주일 아침·저녁과 장보기를 함께 정하고, 바뀐 일정과 아이 반응을 다음 계획에 반영하는 식단 비서입니다.**
 
-- 퇴근길마다 냉장고에 뭐가 있는지, 뭘 살지, 가족이 뭘 잘 먹는지 다시 생각해야 합니다.
-- 일요일 **21:00**에 이미 정한 끼니를 묻고 7일치 아침·저녁과 장보기 초안을 준비합니다. 월~금 아침은 조리 10분 이내이며 매일 아침 2분짜리 늦잠 세트를 둡니다.
-- 승인된 메뉴는 주말을 포함해 서울 시간 **17:30**에 오늘 저녁, **22:00**에 다음 날 아침을 안내합니다. 이미 정한 끼니에는 새 제안을 보내지 않습니다.
-- **07:30**에는 고른 아침 메뉴와 조리 순서를 다시 알립니다. 답이 없으면 전날 보낸 제안과 버튼을 다시 보여 줍니다. 건너뛰기를 골랐거나 전날 제안이 없으면 보내지 않습니다.
-- 필요한 재료만 승인해 장보기 목록에 담습니다. 글로 고친 취향은 **기억하기**를 눌러 다음 끼니에 반영합니다.
+- 일요일 **21:00**에 이미 정한 끼니를 묻고 7일치 계획과 장보기 초안을 준비합니다. 평일 아침은 조리 10분 이내이고, 매일 아침에 2분짜리 늦잠 세트를 둡니다.
+- Discord에서 계획을 **승인**하거나 **수정**합니다. 장보기는 별도 승인으로 담습니다. 승인 계획은 날짜·끼니별로 Notion 보드에 공유할 수 있습니다.
+- 이미 정했거나 외식하는 끼니는 새로 제안하지 않습니다. 담당이 있는 끼니는 채널별 수신 규칙을 적용합니다. 아이 반응은 다음 주 계획의 입력으로 씁니다.
 
 ## 1. 바로 해 보기
 
 Python 3.11 이상과 macOS 또는 Linux 셸에서 저장소 루트로 이동합니다. **가입, API 키, Discord 연결 없이** 체험과 재생을 할 수 있습니다.
 
-**홈페이지 체험** — 설치 없이 아래 명령으로 실행합니다.
-
-```sh
-python3 -m meal_alert.demo_web
-```
-
-[로컬 홈페이지](http://127.0.0.1:8000/)에서 **오늘 저녁 제안 받아보기 → 왜 이 메뉴? → 이대로 할게요 → 담기**를 눌러 보세요. **왜 이 메뉴?**의 근거는 아래 실행 기록에서 가져옵니다. 끝나면 서버 터미널에서 Ctrl+C를 누릅니다.
-
-**실행 기록 재현** — 저장소 루트에서 다음 두 줄을 실행합니다. 최초 의존성 다운로드에는 인터넷이 필요합니다.
+**주간 실행 기록 재현** — 저장소 루트에서 다음 두 줄을 실행합니다. 최초 의존성 다운로드에는 인터넷이 필요합니다.
 
 ```sh
 python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt
 trace_dir="$(mktemp -d)" && .venv/bin/python -m meal_alert export-traces --output-dir "$trace_dir" && diff -r docs/reference/replay-traces "$trace_dir"
 ```
 
-재생 성공 메시지 뒤에 `diff` 출력이 없으면 7건의 Markdown·JSON 파일 14개가 모두 일치합니다. 원본 기록은 그대로 유지됩니다.
+재생 성공 메시지 뒤에 `diff` 출력이 없으면 저장소의 Markdown과 JSON이 모두 일치합니다. 주간 계획 사례 6건과 개별 끼니 체험용 사례 7건을 함께 다시 만듭니다.
 
-측정 환경은 macOS와 Python 3.15.2입니다. 새 가상환경 설치(패키지 캐시 없이) 14초, Chrome 체험(자동 클릭) 7초, 기록 재생·비교 7초가 걸렸습니다. Python 설치와 저장소를 내려받는 시간은 제외했습니다. 다운로드 속도와 기기에 따라 달라집니다.
+- 의존성이 설치된 macOS·Python 3.15 환경에서 기록 재생과 파일 비교는 약 2초 걸렸습니다. 저장소 다운로드와 환경 설치는 이 시간에 포함하지 않았습니다.
+
+**개별 끼니 홈페이지 체험** — 설치 없이 아래 명령으로 실행합니다.
+
+```sh
+python3 -m meal_alert.demo_web
+```
+
+로컬 홈페이지에서 **오늘 저녁 제안 받아보기 → 왜 이 메뉴? → 이대로 할게요 → 담기**를 누르면 기존 개별 끼니 흐름을 볼 수 있습니다. 판단 근거는 이 흐름의 실행 기록에서 읽습니다. 끝나면 서버 터미널에서 Ctrl+C를 누릅니다. [로컬 홈페이지](http://127.0.0.1:8000/)
 
 ## 2. Deep Agents가 하는 일
 
 ```mermaid
 flowchart TD
-    A["일요일 질문 또는 첫 주간 계획 명령"] --> D["Deep Agents 그래프"]
-    D --> E["read_week_context · 확정 끼니, 승인 장보기, 취향"]
-    E --> D
-    D --> F["앱에서 구조화된 메뉴 검증"]
-    F -->|실패| G["이유를 기록하고 보류"]
-    F -->|통과| H["7일 메뉴와 장보기 초안"]
-    H -->|계획 승인| I["앱에서 계획 저장"]
-    I -->|장보기 승인| J["앱에서 목록과 재고 반영"]
-    I --> K{"기존 알림 시각에 보낼 끼니인가?"}
-    K -->|계획 메뉴| L["승인 메뉴 안내"]
-    K -->|이미 정한 끼니나 외식| M["발송 없이 사유 기록"]
+    A["일요일 질문 또는 수동 주간 계획"] --> B["Deep Agents 주간 계획 그래프"]
+    B --> C["read_week_context · 확정 끼니, 재고, 아이 반응"]
+    C --> B
+    B --> D{"앱의 구조화 응답 검증"}
+    D -->|실패| E["사유 기록 · 보류"]
+    D -->|통과| F["Discord에 7일치 계획과 장보기 초안"]
+    F -->|수정| G["입력 창 · 기존 메뉴 재배치 · 새 초안"]
+    G --> F
+    F -->|계획 승인| H["계획 저장 · Notion 보드 공유"]
+    H -->|별도 장보기 승인| I["목록과 재고에 반영"]
+    H --> J{"예약 시각 · 끼니와 담당 확인"}
+    J -->|안내 대상| K["조리 순서와 레시피 검색 링크 안내"]
+    J -->|외식·확정·담당으로 보류| L["발송하지 않은 이유 기록"]
+    H --> M["보드의 아이 반응"]
+    M --> C
 ```
 
-- `create_deep_agent`로 주간 계획 그래프를 구성합니다. `read_week_context`는 겹치는 계획의 확정 끼니, 장보기에서 승인한 재료와 선호를 제공합니다. 기존 개별 제안 재생은 `read_household`를 사용합니다.
-- 구조화한 응답은 메뉴, 이유, 조리 시간, 순서, 재료를 담습니다. 앱은 읽기 도구 호출을 확인하고 필수 필드, 중복, 평일 아침 10분 제한을 검증합니다. 07:30 리마인드에는 모델을 호출하지 않습니다.
-- 앱이 Discord 응답을 확인하고 장보기, 장기 취향, 글로 요청한 일정·재고 변경을 로컬에 저장합니다. 각 변경에는 해당 사용자의 별도 승인이 필요합니다.
+- Deep Agents는 `read_week_context`로 이번 주 확정 끼니, 재고·승인 장보기, 아이 반응을 읽고 아침·저녁을 구성합니다.
+- 앱은 읽기 도구 호출과 끼니 누락과 중복, 평일 아침 10분 제한을 확인합니다. 판단 근거, 승인, 보류 사유를 로컬에 기록합니다.
+- 편집과 승인, 예약 발송은 앱이 처리합니다. 서울 시간 **17:30** 저녁, **22:00** 다음 날 아침, **07:30** 아침 리마인드의 조건을 확인하고 채널별 수신 규칙을 적용합니다.
 
 ## 3. 실행 기록
 
-가상 입력과 모의 모델 응답으로 실제 Deep Agents 그래프와 읽기 도구를 실행합니다. Discord 발송은 모의로 처리합니다. 각 기록에는 이벤트, 읽은 근거, 도구 호출, 행동 또는 보류 사유가 들어 있습니다.
+승인, 보류, 수정부터 다음 계획 반영까지 가상 가족으로 재생합니다. 각 기록의 첫 줄에서 입력과 결과를 읽고 JSON에서 도구 호출과 판단 기록을 확인할 수 있습니다.
 
-| 사례 | 한 줄 결과 | 기록 |
+| 심사 항목 | 가상 사례 | 기록 |
 |---|---|---|
-| 행동 | 재고로 감자 수프를 제안했고 사용자가 메뉴를 확정했습니다. | [Markdown](docs/reference/replay-traces/01-action.md) · [JSON](docs/reference/replay-traces/01-action.json) |
-| 장보기 승인 | 사용자 승인 뒤 우유를 장보기 목록에 추가했습니다. | [Markdown](docs/reference/replay-traces/02-shopping-approved.md) · [JSON](docs/reference/replay-traces/02-shopping-approved.json) |
-| 장보기 거절 | 필요한 우유를 알려 주고, 거절을 받아 목록을 유지했습니다. | [Markdown](docs/reference/replay-traces/03-shopping-declined.md) · [JSON](docs/reference/replay-traces/03-shopping-declined.json) |
-| 보류 | **오늘은 안 해요** 응답 뒤 추가 알림을 보내지 않았습니다. | [Markdown](docs/reference/replay-traces/04-deferred.md) · [JSON](docs/reference/replay-traces/04-deferred.json) |
-| 일정에 따른 침묵 | 버섯죽으로 이미 정한 끼니에는 모델 호출과 발송이 없었습니다. | [Markdown](docs/reference/replay-traces/05-silence.md) · [JSON](docs/reference/replay-traces/05-silence.json) |
-| 취향 반영 | 글 답장과 **기억하기**를 반영해 22:00에 브로콜리를 별도 접시에 담는 다음 날 아침 메뉴를 제안했습니다. | [Markdown](docs/reference/replay-traces/06-preference.md) · [JSON](docs/reference/replay-traces/06-preference.json) |
-| 글로 정한 끼니의 침묵 | 먼저 글로 알려 준 일정을 확인했고, 저녁 시각에는 메뉴 제안을 보내지 않았습니다. | [Markdown](docs/reference/replay-traces/07-text-planned-silence.md) · [JSON](docs/reference/replay-traces/07-text-planned-silence.json) |
+| 실제 유용성 (30) | 이미 정한 끼니를 반영한 7일 계획을 준비하고, 승인으로 활성화합니다. | [Markdown](docs/reference/replay-traces/08-weekly-approved.md) · [JSON](docs/reference/replay-traces/08-weekly-approved.json) |
+| 판단 정확성 (25) | 보드에 담당이 있는 끼니의 Discord 알림을 보류합니다. | [Markdown](docs/reference/replay-traces/09-assigned-silence.md) · [JSON](docs/reference/replay-traces/09-assigned-silence.json) |
+| 작업 완수 (20) | 외식을 반영해 기존 메뉴를 옮기고 장보기 날짜를 다시 계산합니다. | [Markdown](docs/reference/replay-traces/10-away-rescheduled.md) · [JSON](docs/reference/replay-traces/10-away-rescheduled.json) |
+| 통제·추적 (10) | 장보기 수정에서 뺀 재료를 구매 대상에서 제외합니다. | [Markdown](docs/reference/replay-traces/11-weekly-shopping-declined.md) · [JSON](docs/reference/replay-traces/11-weekly-shopping-declined.json) |
+| 개인화 (15) | 아이 반응을 읽고 다음 주 계획에 반영합니다. | [Markdown](docs/reference/replay-traces/12-child-feedback.md) · [JSON](docs/reference/replay-traces/12-child-feedback.json) |
+| 통제·추적 (10) | 수정 버튼의 입력 창으로 바꾼 끼니를 확인하고 새 초안을 승인합니다. | [Markdown](docs/reference/replay-traces/13-weekly-button-edit.md) · [JSON](docs/reference/replay-traces/13-weekly-button-edit.json) |
+
+개별 끼니 체험에서 장보기를 명시적으로 거절하면 구매 목록이 비어 있습니다. [장보기 거절 Markdown](docs/reference/replay-traces/03-shopping-declined.md) · [JSON](docs/reference/replay-traces/03-shopping-declined.json)
 
 ## 4. 기존 자산과 새로 만든 범위
 
 - **기존 자산** — LangChain Deep Agents와 LangChain의 구조화 응답, Pydantic 검증, Discord API와 `discord.py`, OpenAI 모델 연결 라이브러리, Python과 SQLite를 사용했습니다. 홈페이지는 Python 표준 라이브러리와 HTML·CSS·JavaScript로 동작합니다.
-- **대회 기간에 새로 만든 것** — 끼니 이벤트와 아침 리마인드, 재고·취향 읽기 도구, 메뉴 검증과 장보기 계산, Discord 확인 흐름, 취향·일정·재고 저장, 판단 기록, 가상 데이터와 재생 도구, 키 없는 홈페이지 체험을 구현했습니다.
+- **대회 기간에 새로 만든 것** — 7일 계획과 검증, 승인·수정 입력 창, 메뉴 재배치와 장보기 계산, Notion 보드 연동, 끼니 알림과 리마인드, 로컬 판단 기록과 가상 재생을 구현했습니다.
 
 ## 5. 알려진 한계
 
-- 제출용 기록의 모델 응답과 Discord 발송은 모의 재생입니다. 실제 모델의 정확도나 운영 성능은 이 기록으로 측정하지 않았습니다.
-- 사진에서 재고를 자동 인식하는 기능은 없습니다. 사용자가 기록한 재고를 읽습니다.
-- 글로 받은 일정·재고 변경은 정해진 문장 규칙으로 해석합니다. 낯선 표현이나 한 문장에 여러 변경을 담은 경우는 놓칠 수 있어 다시 묻습니다.
-- 실사용 평가는 한 가족을 기준으로 진행했습니다.
-- 조리 시간은 모델 추정치입니다. 월~금 아침 후보가 10분을 넘으면 보류합니다.
-- 장보기 목록은 로컬에 저장합니다. 주문이나 결제 기능은 없습니다.
+- 제출용 기록은 가상 가족 데이터와 모의 모델·채널 응답으로 재생합니다. 실제 모델 정확도와 운영 성능은 실사용에서 별도로 확인합니다.
+- 글로 받은 일정과 재고는 지원하는 문구로 해석합니다. 이해하지 못한 변경은 다시 확인합니다.
+- 재고 판단은 확인된 입력과 승인 내역에 의존합니다. 조리 시간은 모델 추정치입니다.
+- 보드와 알림 채널은 별도 연결 설정이 필요합니다. 운영 카카오는 설정을 마친 본인의 나와의 채팅방에 보내며, 배우자는 공유 보드로 확인합니다.
+- 장보기 승인 결과는 목록에 담습니다. 실제 구매는 가족이 합니다.
 
 ## 6. 운영 설정
 

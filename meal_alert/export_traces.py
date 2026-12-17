@@ -9,6 +9,13 @@ from typing import Any
 from .domain import MealEvent
 from .replay import CORRECTION_SAMPLE, SAMPLE, run_replay
 from .replay_household import TEXT_SILENCE, run_household_replay
+from .replay_weekly_traces import (
+    WEEKLY_CASES,
+    WeeklyCase,
+    WeeklyReplayError,
+    render_weekly_markdown,
+    run_weekly_trace,
+)
 from .state import Store
 
 DEFAULT_OUTPUT = Path(__file__).resolve().parent.parent / "docs/reference/replay-traces"
@@ -40,7 +47,7 @@ class Case:
     shopping_count: int = 0
 
 
-CASES = (
+LEGACY_CASES = (
     Case(
         "01-action",
         "no-shopping",
@@ -92,6 +99,8 @@ CASES = (
         ("household",),
     ),
 )
+
+CASES = (*LEGACY_CASES, *WEEKLY_CASES)
 
 RESPONSE_LABELS = {
     "menu_accepted": "이대로 할게요",
@@ -309,7 +318,24 @@ def render_markdown(case: Case, report: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-async def build_report(case: Case, directory: Path) -> dict[str, Any]:
+async def build_report(case: Case | WeeklyCase, directory: Path) -> dict[str, Any]:
+    if isinstance(case, WeeklyCase):
+        household = directory / "synthetic-household.json"
+        household.write_text(
+            json.dumps(reviewed_fixture(SAMPLE), ensure_ascii=False), encoding="utf-8"
+        )
+        store = Store(directory / "replay.sqlite3")
+        try:
+            result = await run_weekly_trace(case, store, household)
+        except WeeklyReplayError as exc:
+            raise ExportError(f"{case.slug} · {exc}") from None
+        return {
+            "case": case.slug,
+            "summary": case.summary,
+            **result,
+            "trace": [trace_entry(row) for row in store.audit()],
+        }
+
     event = MealEvent.matching(SCHEDULED_AT)
     if event is None:
         raise ExportError("제출용 재생 시각이 유효하지 않습니다.")
@@ -358,7 +384,12 @@ async def export_traces(output_dir: Path) -> None:
         output_dir / f"{case.slug}.{suffix}": content
         for case, report in reports
         for suffix, content in (
-            ("md", render_markdown(case, report)),
+            (
+                "md",
+                render_weekly_markdown(case, report)
+                if isinstance(case, WeeklyCase)
+                else render_markdown(case, report),
+            ),
             ("json", json.dumps(report, ensure_ascii=False, indent=2) + "\n"),
         )
     }
