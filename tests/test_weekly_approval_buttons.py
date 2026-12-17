@@ -96,6 +96,29 @@ class WeeklyApprovalButtonTests(unittest.IsolatedAsyncioTestCase):
             sum(x["action"] == "weekly_plan_approved" for x in resumed.store.audit()), 1
         )
 
+    def test_both_reported_messages_approve_draft_three(self):
+        for phrase in ("승인 3", "주간계획 승인 3"):
+            with (
+                self.subTest(phrase=phrase),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                service = MealService(
+                    Store(Path(directory) / "weekly.sqlite3"),
+                    self.household,
+                    lambda event, _: replay_weekly_model(event.meal_date),
+                    mode="live",
+                    weekly_mode=True,
+                )
+                for menu in ("샌드위치", "오트밀", "토스트"):
+                    ident, planned = service.create_weekly_draft(
+                        START, {f"{START}:breakfast": menu}, today=START
+                    )
+                self.assertEqual(ident, 3)
+                self.assertIn(
+                    "주간 식단을 승인했어요", service.weekly_text(1, phrase, NOW) or ""
+                )
+                self.assertEqual(service.weekly.plan_for(START), planned)
+
     def test_both_approvals_and_zero_does_not_select_current_plan(self):
         ident = self.draft()
         self.assertIn("찾지 못했어요", self.service.weekly_text(1, "승인 0", NOW) or "")
