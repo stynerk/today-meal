@@ -11,6 +11,7 @@ from .board_service import BoardClient, BoardService
 from .board_shopping import board_needs, shopping_name
 from .decision import DecisionError, decide, preference_candidate
 from .domain import (
+    DINNER_AT,
     KST,
     Household,
     MealCorrection,
@@ -27,12 +28,14 @@ from .model_failures import FailureKind, ModelCallError
 from .model_retries import ModelRetries
 from .notion_board import NotionBoardError
 from .state import Action, Store
+from .weekly_approval import Approval, WeeklyTarget, parse_approval, parse_shopping_edit
 from .weekly_changes import (
     WeeklyChangeError,
     parse_weekly_change,
     propose_weekly_change,
     shopping_changes,
 )
+from .weekly_messages import date_heading
 from .weekly_pantry import weekly_pantry
 from .weekly_plan import WeeklyPlan, generate_weekly_plan, weekly_needs
 from .weekly_store import WeeklyStateChanged, WeeklyStore
@@ -585,25 +588,116 @@ class MealService:
             notice += f" 계획 메뉴: [{label}] {menu}"
         return notice
 
-    def weekly_text(self, message_id: int, text: str, now: datetime) -> str | None:
-        today = now.date()
-        content = text.strip()
-        if match := re.fullmatch(r"주간 (계획|장보기) 승인 (\d{1,9})", content):
-            kind, draft = match.groups()
-            approved = (
-                self.weekly.approve_plan(
-                    int(draft), today=today, kakao=self.kakao, approved_at=now
+    def _next_weekly_notice(self, draft_id: int, now: datetime) -> str:
+        # Forecast only scheduled proposals, never a fixed meal or an already elapsed event.
+        local = now.astimezone(KST)
+        with self.store.transaction() as db:
+            row = db.execute(
+                "SELECT plan FROM weekly_drafts WHERE id = ?", (draft_id,)
+            ).fetchone()
+        if row is None:
+            return ""
+        plan = WeeklyPlan.model_validate_json(row["plan"])
+        try:
+            household = self.household()
+        except (OSError, ValueError):
+            return ""
+        updated = self.store.household_updates()
+        for meal in sorted(
+            plan.meals, key=lambda item: (item.day, item.meal != "breakfast")
+        ):
+            if meal.proposal is None:
+                continue
+            if meal.meal == "breakfast":
+                event = MealEvent.breakfast_for(meal.day)
+            else:
+                event = MealEvent.matching(
+                    datetime.combine(meal.day, DINNER_AT, tzinfo=KST)
                 )
-                if kind == "계획"
-                else self.weekly.approve_shopping(int(draft), today=today)
+                assert event is not None
+            if (
+                event.scheduled_at <= local
+                or updated.hold_reason(event)
+                or any(
+                    skip.date == meal.day and skip.meal == meal.meal
+                    for skip in household.skip_meals
+                )
+                or (self.board and self.board.hold_reason(event))
+            ):
+                continue
+            label = (
+                "오늘"
+                if event.scheduled_at.date() == local.date()
+                else f"{event.scheduled_at.month}월 {event.scheduled_at.day}일"
             )
-            if approved:
-                return (
-                    "주간 식단을 승인했어요."
-                    if kind == "계획"
-                    else "장보기 목록에 담았어요."
-                )
-            return "이미 처리했거나 더 이상 유효하지 않은 초안이에요."
+            return f" {label} {event.scheduled_at:%H:%M}부터 이 계획의 끼니를 안내할 예정이에요."
+        return " 이 계획에 남은 예약 제안이 없어요."
+
+    def weekly_approval(
+        self, action: Approval, now: datetime, target: WeeklyTarget | None = None
+    ) -> str:
+        kind = action.kind or (target.kind if target else "plan")
+        draft = action.draft_id
+        if draft is None and target is not None:
+            draft = target.draft_id
+        if target and (
+            draft != target.draft_id
+            or (action.kind is not None and kind != target.kind)
+        ):
+            return "답장한 메시지와 승인 대상이 달라요. 채널에 번호와 승인 대상을 적어 주세요."
+        if draft is None:
+            candidates = self.weekly.approval_candidates(
+                kind, now.astimezone(KST).date()
+            )
+            if not candidates:
+                return "승인 대기 중인 항목이 없어요."
+            if len(candidates) > 1:
+                numbers = ", ".join(f"{number}번" for number in candidates)
+                example = {
+                    "plan": "승인",
+                    "shopping": "장보기 승인",
+                    "both": "둘 다 승인",
+                }[kind]
+                return f"어느 초안을 승인할까요? 후보는 {numbers}이고, ‘{example} {candidates[0]}’처럼 적어 주세요."
+            draft = candidates[0]
+        plan, shopping = self.weekly.approve_request(kind, draft, now, self.kakao)
+        if plan:
+            if shopping:
+                prefix = "주간 식단을 승인했고 장보기 목록에 담았어요."
+            elif kind == "both":
+                prefix = "주간 식단을 승인했어요. 담을 장보기 품목이 없어요."
+            else:
+                prefix = "주간 식단을 승인했어요."
+            return prefix + (
+                self._next_weekly_notice(draft, now) if self.mode == "live" else ""
+            )
+        if shopping:
+            return (
+                "장보기 목록에 담았어요. 필요한 날짜를 목록에서 확인할 수 있어요."
+                if self.mode == "live"
+                else "장보기 목록에 담았어요."
+            )
+        return self.weekly.approval_problem(draft, kind, now.astimezone(KST).date())
+
+    def weekly_text(
+        self,
+        message_id: int,
+        text: str,
+        now: datetime,
+        *,
+        reference_id: int | None = None,
+    ) -> str | None:
+        today = now.astimezone(KST).date()
+        content = text.strip()
+        target = (
+            self.weekly.notice_message_target(reference_id)
+            if reference_id is not None
+            else None
+        )
+        if action := parse_approval(content, replying=target is not None):
+            if reference_id is not None and target is None and action.draft_id is None:
+                return None
+            return self.weekly_approval(action, now, target)
         if content == "주간 확정 없음":
             if self.weekly.record_fixed_reply(now, {}, {}):
                 return "이미 정한 끼니 없이 주간 초안을 만들게요."
@@ -652,57 +746,206 @@ class MealService:
                     and self.weekly.record_fixed_reply(now, fixed, excluded)
                 ):
                     return "이미 정한 끼니 그대로 주간 초안을 만들게요."
-            pending = self.weekly.pending_for(request.day)
-            plan = pending[1] if pending else self.weekly.plan_for(request.day)
-            if plan is None:
-                return None
-            context = self.weekly.context(plan.start)
-            # Re-read after taking the revision snapshot; a change after this is rejected on save.
-            pending = self.weekly.pending_for(request.day)
-            current = pending[1] if pending else self.weekly.plan_for(request.day)
-            if current is None or current.start != plan.start:
-                return "바꿀 수 있는 주간 계획을 찾지 못했어요."
-            previous_inventory = pending[2] if pending else []
-            known = [*context.approved]
-            if self.board:
-                known.extend(self.board.inventory(plan.start))
-            pantry = self.store.household_updates().pantry(self.household().pantry)
-            before = weekly_pantry(
-                pantry, today=today, confirmed_inventory=[*known, *previous_inventory]
-            )
-            change = propose_weekly_change(
-                current,
-                content,
-                today,
-                before.available,
-            )
-            if change is None:
-                return None
-            added = list(
-                dict.fromkeys([*previous_inventory, *change.confirmed_inventory])
-            )
-            after = weekly_pantry(
-                pantry, today=today, confirmed_inventory=[*known, *added]
-            )
-            collect = board_needs if self.board else weekly_needs
-            needs, confirm_needs = after.split_needs(collect(change.plan, []))
-            previous_needs, _ = before.split_needs(collect(current, []))
-            change.trace["shopping_dates"] = shopping_changes(previous_needs, needs)
-            self.weekly.save_draft(
-                change.plan,
-                needs,
-                context.revision,
-                expected_pending=pending[0] if pending else None,
-                source_message=message_id,
-                trace=change.trace,
-                added_inventory=added,
-                confirm_needs=confirm_needs,
-            )
-            return "바뀐 끼니와 장보기 날짜를 확인해 주세요."
+            if self._apply_weekly_change(message_id, content, today)[0]:
+                return "바뀐 끼니와 장보기 날짜를 확인해 주세요."
+            return None
         except (WeeklyChangeError, WeeklyStateChanged) as exc:
             return str(exc)
         except (OSError, ValueError):
             return "장보기 판단에 필요한 로컬 재고 설정을 읽지 못했어요."
+
+    def weekly_edit(
+        self, message_id: int, content: str, now: datetime, target: WeeklyTarget
+    ) -> str:
+        today = now.astimezone(KST).date()
+        if not self.weekly.target_available(target, today):
+            return self.weekly.approval_problem(target.draft_id, target.kind, today)
+        try:
+            if target.kind == "shopping":
+                changed, unknown = self._edit_weekly_shopping(
+                    message_id, content, today, target
+                )
+            else:
+                changed, unknown = self._apply_weekly_change(
+                    message_id, content, today, target=target
+                )
+        except (WeeklyChangeError, WeeklyStateChanged) as exc:
+            return str(exc)
+        except (OSError, ValueError):
+            return "장보기 판단에 필요한 로컬 재고 설정을 읽지 못했어요."
+        if unknown:
+            missing = ", ".join(" ".join(part.split())[:60] for part in unknown)[:150]
+            prefix = "확인한 변경은 새 초안에 반영했어요. " if changed else ""
+            return f"{prefix}‘{missing}’만 다시 적어 주세요."
+        if changed:
+            return "바뀐 내용을 새 초안에서 확인해 주세요."
+        return "반영할 변경 내용을 적어 주세요."
+
+    def _edit_weekly_shopping(
+        self, message_id: int, content: str, today: date, target: WeeklyTarget
+    ) -> tuple[bool, list[str]]:
+        source = self.weekly.shopping_edit_source(target.draft_id, today)
+        if source is None:
+            raise WeeklyStateChanged(
+                "장보기 초안이 바뀌었어요. 최신 메시지에서 다시 수정해 주세요."
+            )
+        revision, plan, needs, confirmations = source
+        removed, added, unknown = parse_shopping_edit(content)
+        key = lambda name: normalized(shopping_name(name))
+        remove_names = {key(name): shopping_name(name) for name in removed}
+        add_names = {key(name): shopping_name(name) for name in added}
+        for item in remove_names.keys() & add_names.keys():
+            unknown.append(remove_names.pop(item))
+            add_names.pop(item)
+        if not remove_names and not add_names:
+            return False, unknown
+        updated = {
+            key(need.name): need for need in needs if key(need.name) not in remove_names
+        }
+        for name, display in add_names.items():
+            updated.setdefault(
+                name, Need(name=display, needed_on=max(today, plan.start))
+            )
+        still_unknown = [
+            need
+            for need in confirmations
+            if key(need.name) not in (remove_names.keys() | add_names.keys())
+        ]
+        trace = {
+            "reason": "장보기 목록을 수정했어요.",
+            "source_shopping_draft": target.draft_id,
+            "changed_meals": [],
+            "shopping_dates": shopping_changes(needs, list(updated.values())),
+        }
+        preview = []
+        if remove_names:
+            preview.append(
+                "장보기에서 빼고 재고로 확인: " + ", ".join(remove_names.values())
+            )
+        if add_names:
+            preview.append("장보기에 추가: " + ", ".join(add_names.values()))
+        self.weekly.save_draft(
+            plan,
+            list(updated.values()),
+            revision,
+            source_message=message_id,
+            trace=trace,
+            added_inventory=list(remove_names.values()),
+            confirm_needs=still_unknown,
+            preview=preview,
+        )
+        return True, unknown
+
+    def _apply_weekly_change(
+        self,
+        message_id: int,
+        content: str,
+        today: date,
+        *,
+        target: WeeklyTarget | None = None,
+    ) -> tuple[bool, list[str]]:
+        fragments = (
+            [part.strip() for part in re.split(r"[,\n]", content) if part.strip()]
+            if target
+            else [content]
+        )
+        if target:
+            source = self.weekly.plan_edit_source(target.draft_id, today)
+            if source is None:
+                raise WeeklyStateChanged("바꿀 수 있는 주간 계획을 찾지 못했어요.")
+            revision, current, previous_inventory = source
+            pending_id = target.draft_id
+        else:
+            first = parse_weekly_change(content, today)
+            if first is None:
+                return False, []
+            pending = self.weekly.pending_for(first.day)
+            plan = pending[1] if pending else self.weekly.plan_for(first.day)
+            if plan is None:
+                return False, []
+            revision = self.weekly.context(plan.start).revision
+            # Preserve the existing revision guard across a concurrent approval.
+            pending = self.weekly.pending_for(first.day)
+            selected = pending[1] if pending else self.weekly.plan_for(first.day)
+            if selected is None or selected.start != plan.start:
+                raise WeeklyChangeError("바꿀 수 있는 주간 계획을 찾지 못했어요.")
+            current = selected
+            pending_id = pending[0] if pending else None
+            previous_inventory = pending[2] if pending else []
+        known = self.weekly.context(current.start).approved
+        if self.board:
+            known.extend(self.board.inventory(current.start))
+        pantry = self.store.household_updates().pantry(self.household().pantry)
+        before = weekly_pantry(
+            pantry, today=today, confirmed_inventory=[*known, *previous_inventory]
+        )
+        updated = current
+        added = list(previous_inventory)
+        traces = []
+        unknown = []
+        for part in fragments:
+            try:
+                change = propose_weekly_change(
+                    updated, part, today, [*before.available, *added]
+                )
+            except WeeklyChangeError:
+                if not target:
+                    raise
+                change = None
+            if change is None:
+                unknown.append(part)
+                continue
+            updated = change.plan
+            traces.append(change.trace)
+            added.extend(change.confirmed_inventory)
+        if not traces:
+            return False, unknown
+        added = list(dict.fromkeys(added))
+        trace = (
+            traces[0]
+            if len(traces) == 1
+            else {
+                "reason": "요청한 끼니를 한 초안에 반영했어요.",
+                "changed_meals": list(
+                    dict.fromkeys(
+                        key for item in traces for key in item["changed_meals"]
+                    )
+                ),
+                "deferred_ingredients": list(
+                    dict.fromkeys(
+                        key for item in traces for key in item["deferred_ingredients"]
+                    )
+                ),
+            }
+        )
+        previous = {meal.key: meal for meal in current.meals}
+        preview = []
+        if target:
+            for meal in updated.meals:
+                old = previous[meal.key]
+                if meal == old:
+                    continue
+                label = "아침" if meal.meal == "breakfast" else "저녁"
+                preview.append(
+                    f"변경: {date_heading(meal.day)} [{label}] {old.menu or '건너뜀'} → {meal.menu or '건너뜀'}"
+                )
+        after = weekly_pantry(pantry, today=today, confirmed_inventory=[*known, *added])
+        collect = board_needs if self.board else weekly_needs
+        needs, confirm_needs = after.split_needs(collect(updated, []))
+        previous_needs, _ = before.split_needs(collect(current, []))
+        trace["shopping_dates"] = shopping_changes(previous_needs, needs)
+        self.weekly.save_draft(
+            updated,
+            needs,
+            revision,
+            expected_pending=pending_id,
+            source_message=message_id,
+            trace=trace,
+            added_inventory=added,
+            confirm_needs=confirm_needs,
+            preview=preview,
+        )
+        return True, unknown
 
     def hold(self, event: MealEvent, reason: str) -> None:
         if self.store.claim_slot(event, mode=self.mode):
