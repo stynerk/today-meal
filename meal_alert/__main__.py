@@ -18,7 +18,7 @@ from .domain import KST, Household, MealEvent, breakfast_reminder_at
 from .export_traces import CASES, DEFAULT_OUTPUT, ExportError, export_traces
 from .kakao_login import KakaoLoginError, kakao_login
 from .kakao_notices import KakaoNotices, validate_board_url
-from .kakao_self import KakaoError, KakaoSelf, read_values, validate_env_file
+from .kakao_self import KakaoError, KakaoSelf, read_values
 from .model_setup import adapt_model
 from .notion_board import NotionBoard, NotionBoardError
 from .replay import (
@@ -32,7 +32,7 @@ from .replay import (
 )
 from .replay_board import run_board_replay
 from .replay_household import HOUSEHOLD_SCENARIO, run_household_replay
-from .replay_kakao import run_kakao_replay
+from .replay_kakao import CARD_SCENARIOS, run_kakao_replay
 from .replay_model_failure import run_model_failure_replay
 from .service import WEEKLY_FAILURE_NOTICE, MealService
 from .state import Store
@@ -151,11 +151,21 @@ def configured_kakao(
         if path.is_symlink():
             raise ValueError
         path = external_path(path)
-        validate_env_file(path)
-        if check:
-            read_values(path)
-        return KakaoSelf(path), validate_board_url(board_url)
-    except (ConfigurationError, OSError, ValueError):
+        _, values = read_values(path, require_auth=check)
+        raw_template = values.get("KAKAO_TEMPLATE_ID", "")
+        template_id = (
+            int(raw_template)
+            if 0 < len(raw_template) <= 19
+            and raw_template.isascii()
+            and raw_template.isdecimal()
+            else None
+        )
+        if raw_template and not (template_id and template_id < 2**63):
+            if check:
+                raise ConfigurationError("카카오 템플릿 번호를 확인하세요.")
+            template_id = None
+        return KakaoSelf(path, template_id=template_id), validate_board_url(board_url)
+    except (OSError, ValueError):
         raise ConfigurationError(
             "카카오 비공개 .env 경로·권한과 노션 HTTPS 주소를 확인하세요."
         ) from None
@@ -302,7 +312,7 @@ def run_weekly_plan(args: argparse.Namespace, data_dir: Path) -> int:
         try:
             if parameters := configured_kakao(board):
                 sender, board_url = parameters
-                kakao = KakaoNotices(store, board_url, sender.send)
+                kakao = KakaoNotices.for_self(store, board_url, sender)
         except ConfigurationError:
             pass  # The daemon reports optional Kakao misconfiguration on Discord.
     service = MealService(
@@ -434,7 +444,9 @@ def parse_args() -> argparse.Namespace:
         "kakao-replay", help="가상 카카오 발송과 Discord 실패 알림 재생"
     )
     kakao.add_argument("--data-dir", type=Path, required=True)
-    kakao.add_argument("--failure", choices=("send", "refresh"))
+    failures = kakao.add_mutually_exclusive_group()
+    failures.add_argument("--failure", choices=("send", "refresh"))
+    failures.add_argument("--card-scenario", choices=CARD_SCENARIOS)
     login = commands.add_parser(
         "kakao-login", help="카카오 로그인 후 본인 메시지 토큰을 비공개 .env에 저장"
     )
@@ -503,7 +515,10 @@ def main() -> int:
         if args.command == "kakao-replay":
             data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             return run_kakao_replay(
-                Store(external_path(data_dir / "replay.sqlite3")), SAMPLE, args.failure
+                Store(external_path(data_dir / "replay.sqlite3")),
+                SAMPLE,
+                args.failure,
+                card_scenario=args.card_scenario,
             )
         if args.command == "replay":
             data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -558,7 +573,7 @@ def main() -> int:
         kakao = None
         if kakao_config:
             sender, board_url = kakao_config
-            kakao = KakaoNotices(store, board_url, sender.send)
+            kakao = KakaoNotices.for_self(store, board_url, sender)
         service = MealService(
             store,
             household,

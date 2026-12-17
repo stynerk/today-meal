@@ -196,7 +196,14 @@ class KakaoSelfTests(unittest.TestCase):
             self.assertIsNone(configured_kakao(board))
         env = {"KAKAO_ENV_FILE": str(self.path), "KAKAO_BOARD_URL": BOARD_URL}
         with patch.dict(os.environ, env):
-            self.assertIsNotNone(configured_kakao(board, check=True))
+            configured = configured_kakao(board, check=True)
+            assert configured is not None
+            self.assertIsNone(configured[0].template_id)
+            with self.path.open("a", encoding="utf-8") as config:
+                config.write("KAKAO_TEMPLATE_ID=140080\n")
+            configured = configured_kakao(board, check=True)
+            assert configured is not None
+            self.assertEqual(configured[0].template_id, 140080)
             with self.assertRaises(ConfigurationError):
                 configured_kakao(None, check=True)
             self.path.write_text("KAKAO_REFRESH_TOKEN=synthetic-secret")
