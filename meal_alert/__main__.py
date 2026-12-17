@@ -19,6 +19,7 @@ from .export_traces import CASES, DEFAULT_OUTPUT, ExportError, export_traces
 from .kakao_login import KakaoLoginError, kakao_login
 from .kakao_notices import KakaoNotices, validate_board_url
 from .kakao_self import KakaoError, KakaoSelf, read_values, validate_env_file
+from .model_setup import adapt_model
 from .notion_board import NotionBoard, NotionBoardError
 from .replay import (
     CORRECTION_SAMPLE,
@@ -163,7 +164,9 @@ def configured_kakao(
 def kakao_env_path() -> Path:
     env_file = os.environ.get("KAKAO_ENV_FILE", "").strip()
     if not env_file:
-        raise ConfigurationError("KAKAO_ENV_FILE에 카카오 비공개 .env 경로를 지정하세요.")
+        raise ConfigurationError(
+            "KAKAO_ENV_FILE에 카카오 비공개 .env 경로를 지정하세요."
+        )
     path = Path(env_file).expanduser()
     try:
         if path.is_symlink():
@@ -285,8 +288,11 @@ def run_weekly_plan(args: argparse.Namespace, data_dir: Path) -> int:
         household = read_household(data_dir)
         board = configured_board()
         name = configured_model()
-        model = init_chat_model(
-            name, timeout=120, max_retries=initial_model_attempts(name)
+        model = adapt_model(
+            name,
+            init_chat_model(
+                name, timeout=120, max_retries=initial_model_attempts(name)
+            ),
         )
         database = "meal-alert.sqlite3"
     store = Store(external_path(data_dir / database))
@@ -433,7 +439,9 @@ def parse_args() -> argparse.Namespace:
         "kakao-login", help="카카오 로그인 후 본인 메시지 토큰을 비공개 .env에 저장"
     )
     login.add_argument(
-        "--test-send", action="store_true", help="저장 뒤 본인 카카오톡으로 시험 메시지 한 통"
+        "--test-send",
+        action="store_true",
+        help="저장 뒤 본인 카카오톡으로 시험 메시지 한 통",
     )
     retry = commands.add_parser(
         "model-failure-replay", help="모델 호출 실패와 90초 후 재시도를 가상으로 재생"
@@ -538,8 +546,13 @@ def main() -> int:
                 "로컬 입력과 필수 환경변수를 확인했습니다. Discord·모델 연결은 확인하지 않았습니다."
             )
             return 0
-        model = init_chat_model(
-            model_name, timeout=120, max_retries=initial_model_attempts(model_name)
+        model = adapt_model(
+            model_name,
+            init_chat_model(
+                model_name,
+                timeout=120,
+                max_retries=initial_model_attempts(model_name),
+            ),
         )
         store = Store(external_path(data_dir / "meal-alert.sqlite3"))
         kakao = None

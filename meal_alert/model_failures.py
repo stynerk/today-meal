@@ -2,7 +2,9 @@
 
 from typing import Literal
 
-FailureKind = Literal["auth", "quota", "network", "provider", "other", "interrupted"]
+FailureKind = Literal[
+    "auth", "quota", "network", "provider", "request", "other", "interrupted"
+]
 
 
 class ModelCallError(Exception):
@@ -48,6 +50,8 @@ def classify_model_failure(error: Exception) -> FailureKind:
             return "network"
         if isinstance(status, int) and 500 <= status <= 599:
             return "provider"
+        if status == 400 or error_names & {"BadRequestError", "InvalidArgument"}:
+            return "request"
 
         cause = error.__cause__ or error.__context__
         if not isinstance(cause, Exception) or cause is error:

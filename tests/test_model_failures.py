@@ -174,9 +174,7 @@ class ModelFailureTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result)
         assert due_at is not None
         self.now = due_at
-        self.assertIsNone(
-            self.service.run_model_retry(self.now, key=f"{start}:week")
-        )
+        self.assertIsNone(self.service.run_model_retry(self.now, key=f"{start}:week"))
         self.assertEqual(self.model.call_count, calls + 2)
         self.assertEqual(self.service.model_retries.state(f"{start}:week"), "failed")
         self.assertIsNone(self.service.weekly.take_notice())
@@ -244,7 +242,8 @@ class ModelFailureTests(unittest.IsolatedAsyncioTestCase):
             (429, "quota"),
             (504, "network"),
             (503, "provider"),
-            (400, "other"),
+            (400, "request"),
+            (418, "other"),
         ):
             error = RuntimeError("private response")
             error.status_code = code  # type: ignore[attr-defined]
