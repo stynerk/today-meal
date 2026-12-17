@@ -110,7 +110,7 @@ def kakao_login(
         ) from None
     uri = redirect_uri(server.server_port)
     state = secrets.token_urlsafe(24)
-    url = AUTHORIZE + "?" + urlencode(
+    query = urlencode(
         {
             "response_type": "code",
             "client_id": values["KAKAO_REST_API_KEY"],
@@ -119,6 +119,7 @@ def kakao_login(
             "state": state,
         }
     )
+    url = f"{AUTHORIZE}?{query}"
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
     try:

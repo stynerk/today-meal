@@ -164,7 +164,9 @@ def configured_kakao(
 def kakao_env_path() -> Path:
     env_file = os.environ.get("KAKAO_ENV_FILE", "").strip()
     if not env_file:
-        raise ConfigurationError("KAKAO_ENV_FILE에 카카오 비공개 .env 경로를 지정하세요.")
+        raise ConfigurationError(
+            "KAKAO_ENV_FILE에 카카오 비공개 .env 경로를 지정하세요."
+        )
     path = Path(env_file).expanduser()
     try:
         if path.is_symlink():
