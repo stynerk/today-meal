@@ -309,7 +309,7 @@ def run_weekly_plan(args: argparse.Namespace, data_dir: Path) -> int:
         kakao=kakao,
     )
     try:
-        result, due_at = service.generate_weekly_event(args.start, fixed)
+        result, due_at = service.generate_weekly_event(args.start, fixed, manual=True)
         if due_at is not None:
             sleep(max(0, (due_at - service.retry_clock()).total_seconds()))
             result = service.run_model_retry(

@@ -137,6 +137,50 @@ class ModelFailureTests(unittest.IsolatedAsyncioTestCase):
                 "failed",
             )
 
+    def fail_sunday_week(self):
+        self.service = self.open_service(weekly=True, kakao=False)
+        self.now = SUNDAY
+        self.service.advance_weekly(self.now)
+        self.now = DUE
+        self.service.advance_weekly(self.now)
+        while entry := self.service.weekly.take_notice():
+            self.service.weekly.finish_notice(entry[0], True)
+        self.now += RETRY_DELAY
+        self.service.run_model_retry(self.now)
+        while entry := self.service.weekly.take_notice():
+            self.service.weekly.finish_notice(entry[0], True)
+        start = DUE.date() + timedelta(days=1)
+        self.assertEqual(self.service.model_retries.state(f"{start}:week"), "failed")
+        return start
+
+    def test_manual_command_reopens_a_failed_week_and_succeeds(self):
+        start = self.fail_sunday_week()
+        calls = self.model.call_count
+        self.model.side_effect = None
+        self.model.return_value = replay_weekly_model(start)
+        result, due_at = self.service.generate_weekly_event(start, {}, manual=True)
+        self.assertIsNotNone(result)
+        self.assertIsNone(due_at)
+        self.assertEqual(self.model.call_count, calls + 1)
+        self.assertIn(
+            "model_retry_reopened",
+            [row["action"] for row in self.service.store.audit()],
+        )
+
+    def test_manual_reopen_that_fails_again_does_not_repeat_the_notice(self):
+        start = self.fail_sunday_week()
+        calls = self.model.call_count
+        result, due_at = self.service.generate_weekly_event(start, {}, manual=True)
+        self.assertIsNone(result)
+        assert due_at is not None
+        self.now = due_at
+        self.assertIsNone(
+            self.service.run_model_retry(self.now, key=f"{start}:week")
+        )
+        self.assertEqual(self.model.call_count, calls + 2)
+        self.assertEqual(self.service.model_retries.state(f"{start}:week"), "failed")
+        self.assertIsNone(self.service.weekly.take_notice())
+
     def test_interrupted_retry_is_finalized_without_another_model_call(self):
         event = self.dinner_event()
         self.assertFalse(self.service.scheduled(event))
