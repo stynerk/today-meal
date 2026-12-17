@@ -16,8 +16,8 @@ from .decision import DecisionError
 from .discord_bot import MealBot
 from .domain import KST, Household, MealEvent, breakfast_reminder_at
 from .export_traces import CASES, DEFAULT_OUTPUT, ExportError, export_traces
-from .kakao_notices import KakaoNotices, validate_board_url
 from .kakao_login import KakaoLoginError, kakao_login
+from .kakao_notices import KakaoNotices, validate_board_url
 from .kakao_self import KakaoError, KakaoSelf, read_values, validate_env_file
 from .notion_board import NotionBoard, NotionBoardError
 from .replay import (
