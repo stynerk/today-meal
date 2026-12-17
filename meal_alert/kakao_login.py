@@ -61,7 +61,7 @@ class _Callback:
 
 def _handler(callback: _Callback) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:  # noqa: N802 - http.server API
+        def do_GET(self) -> None:
             url = urlsplit(self.path)
             if url.path != CALLBACK_PATH:
                 self.send_response(404)

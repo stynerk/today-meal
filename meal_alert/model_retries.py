@@ -66,6 +66,17 @@ class ModelRetries:
             )
             return expires if row.rowcount else None
 
+    def reopen_failed(self, key: str) -> bool:
+        """Let a person-run command start a fresh attempt after a terminal failure."""
+        with self.store.transaction(write=True) as db:
+            removed = db.execute(
+                "DELETE FROM model_retries WHERE event_key = ? AND state = 'failed'",
+                (key,),
+            ).rowcount
+            if removed:
+                self.store._log(db, key, "model_retry_reopened", {})
+        return bool(removed)
+
     def end_week_start(self, key: str, lease: str) -> None:
         with self.store.transaction(write=True) as db:
             db.execute(

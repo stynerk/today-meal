@@ -451,8 +451,12 @@ class MealService:
         *,
         excluded: dict[str, str] | None = None,
         today: date | None = None,
+        manual: bool = False,
     ) -> tuple[tuple[int, WeeklyPlan] | None, datetime | None]:
         key = f"{start}:week"
+        if manual:
+            # Only an explicit command reopens a failed week; the Sunday path keeps one retry.
+            self.model_retries.reopen_failed(key)
         if self.model_retries.state(key) == "done":
             return self.weekly.pending(start), None
         lease = self.model_retries.begin_week(key, self.retry_clock())
