@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from .domain import KST, Need, normalized
 from .state import Store
+from .weekly_approval import CardKind, WeeklyKind, WeeklyTarget
 from .weekly_messages import format_week_plan, format_week_shopping
 from .weekly_plan import PlannedMeal, WeeklyPlan, weekly_needs
 
@@ -69,6 +70,12 @@ CREATE TABLE IF NOT EXISTS weekly_notices (
     name TEXT NOT NULL UNIQUE,
     content TEXT NOT NULL,
     state TEXT NOT NULL DEFAULT 'pending'
+);
+
+CREATE TABLE IF NOT EXISTS weekly_notice_messages (
+    message_id INTEGER PRIMARY KEY,
+    draft_id INTEGER NOT NULL,
+    kind TEXT NOT NULL
 );
 """
 
@@ -363,11 +370,15 @@ class WeeklyStore:
                 content = f"{format_week_plan(selected, plan, approved=True)}\n\n{shopping_notice(selected, plan, needs, row['shopping'], confirm_needs)}"
             else:
                 content = format_plan(selected, plan, needs, confirm_needs)
-            inserted = self._outbox(db, f"format-resend:{selected}", content)
+            inserted = self._outbox(db, f"format-resend-buttons:{selected}", content)
             if inserted:
                 db.execute(
-                    "UPDATE weekly_notices SET state = 'failed' WHERE state = 'pending' AND name IN (?, ?)",
-                    (f"draft:{selected}", f"shopping:{selected}"),
+                    "UPDATE weekly_notices SET state = 'failed' WHERE state = 'pending' AND name IN (?, ?, ?)",
+                    (
+                        f"draft:{selected}",
+                        f"shopping:{selected}",
+                        f"format-resend:{selected}",
+                    ),
                 )
                 self.store._log(
                     db,
@@ -388,6 +399,7 @@ class WeeklyStore:
         trace: dict[str, Any] | None = None,
         added_inventory: list[str] | None = None,
         confirm_needs: Sequence[Need] = (),
+        preview: Sequence[str] = (),
     ) -> int:
         serialized = plan.model_dump_json()
         purchases = _encode_needs(needs)
@@ -459,7 +471,9 @@ class WeeklyStore:
             ).fetchone()
             draft_id = row["id"]
             content = format_plan(draft_id, plan, needs, confirm_needs)
-            if trace:
+            if preview:
+                content = "\n".join(preview) + "\n\n" + content
+            elif trace:
                 content = f"{format_change(trace)}\n\n{content}"
             self._outbox(db, f"draft:{draft_id}", content)
             self.store._log(
@@ -481,6 +495,201 @@ class WeeklyStore:
             [(normalized(name), name, stocked_from) for name in names],
         )
 
+    @staticmethod
+    def _eligible(db: sqlite3.Connection, row: sqlite3.Row, kind: CardKind) -> bool:
+        if kind == "plan":
+            return row["status"] == "draft" and row[
+                "base_revision"
+            ] == WeeklyStore._revision(db)
+        if (
+            row["status"] != "approved"
+            or row["shopping"] != "pending"
+            or not _decode_needs(row["needs"])
+        ):
+            return False
+        newer = db.execute(
+            """
+            SELECT 1 FROM weekly_drafts
+            WHERE start = ? AND status = 'draft' AND base_revision = ?
+                AND json_extract(change_summary, '$.source_shopping_draft') = ?
+            """,
+            (row["start"], WeeklyStore._revision(db), row["id"]),
+        ).fetchone()
+        if newer is not None:
+            return False
+        count = db.execute(
+            "SELECT count(*) FROM weekly_meal_slots WHERE draft_id = ?", (row["id"],)
+        ).fetchone()[0]
+        return count == 14
+
+    def approval_candidates(self, kind: WeeklyKind, today: date) -> list[int]:
+        with self.store.transaction() as db:
+            rows = db.execute(
+                """
+                SELECT * FROM weekly_drafts WHERE start >= ? AND status IN ('draft','approved')
+                ORDER BY id DESC
+                """,
+                ((today - timedelta(days=6)).isoformat(),),
+            )
+            return [
+                row["id"]
+                for row in rows
+                if (kind != "shopping" and self._eligible(db, row, "plan"))
+                or (kind != "plan" and self._eligible(db, row, "shopping"))
+            ]
+
+    @staticmethod
+    def _expired(row: sqlite3.Row, today: date) -> bool:
+        return date.fromisoformat(row["start"]) + timedelta(days=6) < today
+
+    def plan_edit_source(
+        self, draft_id: int, today: date
+    ) -> tuple[int, WeeklyPlan, list[str]] | None:
+        with self.store.transaction() as db:
+            row = db.execute(
+                "SELECT * FROM weekly_drafts WHERE id = ?", (draft_id,)
+            ).fetchone()
+            if (
+                row is None
+                or self._expired(row, today)
+                or not self._eligible(db, row, "plan")
+            ):
+                return None
+            return (
+                self._revision(db),
+                WeeklyPlan.model_validate_json(row["plan"]),
+                json.loads(row["added_inventory"]),
+            )
+
+    def shopping_edit_source(
+        self, draft_id: int, today: date
+    ) -> tuple[int, WeeklyPlan, list[Need], list[Need]] | None:
+        with self.store.transaction() as db:
+            row = db.execute(
+                "SELECT * FROM weekly_drafts WHERE id = ?", (draft_id,)
+            ).fetchone()
+            if (
+                row is None
+                or self._expired(row, today)
+                or not self._eligible(db, row, "shopping")
+            ):
+                return None
+            return (
+                self._revision(db),
+                WeeklyPlan.model_validate_json(row["plan"]),
+                _decode_needs(row["needs"]),
+                _decode_needs(row["confirm_needs"]),
+            )
+
+    def target_available(self, target: WeeklyTarget, today: date | None = None) -> bool:
+        with self.store.transaction() as db:
+            row = db.execute(
+                "SELECT * FROM weekly_drafts WHERE id = ?", (target.draft_id,)
+            ).fetchone()
+            return (
+                row is not None
+                and (today is None or not self._expired(row, today))
+                and self._eligible(db, row, target.kind)
+            )
+
+    def approval_problem(
+        self, draft_id: int, kind: WeeklyKind, today: date | None = None
+    ) -> str:
+        with self.store.transaction() as db:
+            row = db.execute(
+                "SELECT * FROM weekly_drafts WHERE id = ?", (draft_id,)
+            ).fetchone()
+            if row is None:
+                return f"{draft_id}번 초안을 찾지 못했어요."
+            if today is not None and self._expired(row, today):
+                return "이미 끝난 주간 계획이에요. 현재 주간 계획을 확인해 주세요."
+            if row["status"] == "superseded" or (
+                row["status"] == "draft" and row["base_revision"] != self._revision(db)
+            ):
+                return (
+                    "초안을 만든 뒤 계획이나 장보기가 바뀌었어요. 새 초안을 만들까요?"
+                )
+            if kind == "shopping" and row["status"] == "draft":
+                return "주간 계획을 먼저 승인해 주세요."
+            if kind != "plan" and not _decode_needs(row["needs"]):
+                return "담을 장보기 품목이 없어요."
+            return "이미 처리됐거나 다른 계획으로 바뀌었어요."
+
+    def approve_request(
+        self,
+        kind: WeeklyKind,
+        draft_id: int,
+        now: datetime,
+        kakao: "KakaoNotices | None",
+    ) -> tuple[bool, bool]:
+        today = now.astimezone(KST).date()
+        with self.store.transaction(write=True) as db:
+            row = db.execute(
+                "SELECT * FROM weekly_drafts WHERE id = ?", (draft_id,)
+            ).fetchone()
+            if row is None or self._expired(row, today):
+                return False, False
+            plan = kind != "shopping" and self._approve_plan(
+                db, draft_id, today=today, kakao=kakao, approved_at=now
+            )
+            shopping = kind != "plan" and self._approve_shopping(
+                db, draft_id, today=today
+            )
+            if plan and shopping:
+                # The approval just queued a purchase card; it needs no second approval.
+                db.execute(
+                    "UPDATE weekly_notices SET state = 'failed' WHERE name = ? AND state = 'pending'",
+                    (f"shopping:{draft_id}",),
+                )
+            return plan, shopping
+
+    def notice_target(
+        self, notice_id: int, today: date | None = None
+    ) -> WeeklyTarget | None:
+        with self.store.transaction() as db:
+            notice = db.execute(
+                "SELECT name FROM weekly_notices WHERE id = ?", (notice_id,)
+            ).fetchone()
+            if notice is None:
+                return None
+            name, _, raw_id = notice["name"].partition(":")
+            kinds: dict[str, tuple[CardKind, ...]] = {
+                "draft": ("plan",),
+                "shopping": ("shopping",),
+                "format-resend": ("plan", "shopping"),
+                "format-resend-buttons": ("plan", "shopping"),
+            }
+            if name not in kinds or not raw_id.isascii() or not raw_id.isdecimal():
+                return None
+            row = db.execute(
+                "SELECT * FROM weekly_drafts WHERE id = ?", (int(raw_id),)
+            ).fetchone()
+            if row is None or (today is not None and self._expired(row, today)):
+                return None
+            return next(
+                (
+                    WeeklyTarget(row["id"], kind)
+                    for kind in kinds[name]
+                    if self._eligible(db, row, kind)
+                ),
+                None,
+            )
+
+    def record_notice_message(self, message_id: int, target: WeeklyTarget) -> None:
+        with self.store.transaction(write=True) as db:
+            db.execute(
+                "INSERT OR IGNORE INTO weekly_notice_messages VALUES (?, ?, ?)",
+                (message_id, target.draft_id, target.kind),
+            )
+
+    def notice_message_target(self, message_id: int) -> WeeklyTarget | None:
+        with self.store.transaction() as db:
+            row = db.execute(
+                "SELECT draft_id, kind FROM weekly_notice_messages WHERE message_id = ?",
+                (message_id,),
+            ).fetchone()
+            return WeeklyTarget(row["draft_id"], row["kind"]) if row else None
+
     def approve_plan(
         self,
         draft_id: int,
@@ -490,127 +699,136 @@ class WeeklyStore:
         approved_at: datetime | None = None,
     ) -> bool:
         with self.store.transaction(write=True) as db:
-            row = db.execute(
-                "SELECT * FROM weekly_drafts WHERE id = ? AND status = 'draft'",
-                (draft_id,),
-            ).fetchone()
-            if row is None or row["base_revision"] != self._revision(db):
-                return False
-            plan = WeeklyPlan.model_validate_json(row["plan"])
-            db.executemany(
-                """
-                INSERT INTO weekly_meal_slots(slot, day, draft_id, meal) VALUES (?, ?, ?, ?)
-                ON CONFLICT(slot) DO UPDATE SET draft_id = excluded.draft_id, meal = excluded.meal
-                """,
-                [
-                    (meal.key, meal.day.isoformat(), draft_id, meal.model_dump_json())
-                    for meal in plan.meals
-                ],
+            return self._approve_plan(
+                db, draft_id, today=today, kakao=kakao, approved_at=approved_at
             )
-            db.execute(
-                "UPDATE weekly_drafts SET status = 'approved' WHERE id = ?", (draft_id,)
-            )
-            db.execute("UPDATE weekly_meta SET revision = revision + 1 WHERE id = 1")
-            self._stock(
+
+    def _approve_plan(
+        self,
+        db: sqlite3.Connection,
+        draft_id: int,
+        *,
+        today: date | None = None,
+        kakao: "KakaoNotices | None" = None,
+        approved_at: datetime | None = None,
+    ) -> bool:
+        row = db.execute(
+            "SELECT * FROM weekly_drafts WHERE id = ? AND status = 'draft'",
+            (draft_id,),
+        ).fetchone()
+        if row is None or row["base_revision"] != self._revision(db):
+            return False
+        plan = WeeklyPlan.model_validate_json(row["plan"])
+        db.executemany(
+            """
+            INSERT INTO weekly_meal_slots(slot, day, draft_id, meal) VALUES (?, ?, ?, ?)
+            ON CONFLICT(slot) DO UPDATE SET draft_id = excluded.draft_id, meal = excluded.meal
+            """,
+            [
+                (meal.key, meal.day.isoformat(), draft_id, meal.model_dump_json())
+                for meal in plan.meals
+            ],
+        )
+        db.execute(
+            "UPDATE weekly_drafts SET status = 'approved' WHERE id = ?", (draft_id,)
+        )
+        db.execute("UPDATE weekly_meta SET revision = revision + 1 WHERE id = 1")
+        self._stock(
+            db,
+            json.loads(row["added_inventory"]),
+            (today or datetime.now(KST).date()).isoformat(),
+        )
+        db.executemany(
+            """
+            UPDATE weekly_purchases SET needed_on = ?
+            WHERE item = ? AND needed_on BETWEEN ? AND ?
+            """,
+            [
+                (
+                    need.needed_on.isoformat(),
+                    normalized(need.name),
+                    plan.start.isoformat(),
+                    (plan.start + timedelta(days=6)).isoformat(),
+                )
+                for need in weekly_needs(plan, [])
+            ],
+        )
+        needs = _decode_needs(row["needs"])
+        confirm_needs = _decode_needs(row["confirm_needs"])
+        if kakao is not None:
+            kakao.queue_week(
                 db,
-                json.loads(row["added_inventory"]),
-                (today or datetime.now(KST).date()).isoformat(),
+                draft_id,
+                plan,
+                needs,
+                approved_at or datetime.now(KST),
+                confirm_needs=confirm_needs,
             )
-            db.executemany(
-                """
-                UPDATE weekly_purchases SET needed_on = ?
-                WHERE item = ? AND needed_on BETWEEN ? AND ?
-                """,
-                [
-                    (
-                        need.needed_on.isoformat(),
-                        normalized(need.name),
-                        plan.start.isoformat(),
-                        (plan.start + timedelta(days=6)).isoformat(),
-                    )
-                    for need in weekly_needs(plan, [])
-                ],
-            )
-            needs = _decode_needs(row["needs"])
-            confirm_needs = _decode_needs(row["confirm_needs"])
-            if kakao is not None:
-                kakao.queue_week(
-                    db,
-                    draft_id,
-                    plan,
-                    needs,
-                    approved_at or datetime.now(KST),
-                    confirm_needs=confirm_needs,
-                )
-            if needs or confirm_needs:
-                self._outbox(
-                    db,
-                    f"shopping:{draft_id}",
-                    shopping_notice(
-                        draft_id, plan, needs, row["shopping"], confirm_needs
-                    ),
-                )
-            self.store._log(
+        if needs or confirm_needs:
+            self._outbox(
                 db,
-                f"{plan.start}:week",
-                "weekly_plan_approved",
-                {"meal_count": len(plan.meals)},
+                f"shopping:{draft_id}",
+                shopping_notice(draft_id, plan, needs, row["shopping"], confirm_needs),
             )
-            if summary := json.loads(row["change_summary"]):
-                self.store._log(
-                    db, f"{plan.start}:week", "weekly_change_approved", summary
-                )
-            return True
+        self.store._log(
+            db,
+            f"{plan.start}:week",
+            "weekly_plan_approved",
+            {"meal_count": len(plan.meals)},
+        )
+        if summary := json.loads(row["change_summary"]):
+            self.store._log(db, f"{plan.start}:week", "weekly_change_approved", summary)
+        return True
 
     def approve_shopping(self, draft_id: int, *, today: date | None = None) -> bool:
         with self.store.transaction(write=True) as db:
-            row = db.execute(
-                """
-                SELECT * FROM weekly_drafts WHERE id = ? AND status = 'approved'
-                AND shopping = 'pending'
-                """,
-                (draft_id,),
-            ).fetchone()
-            if row is None:
-                return False
-            plan = WeeklyPlan.model_validate_json(row["plan"])
-            count = db.execute(
-                "SELECT count(*) FROM weekly_meal_slots WHERE draft_id = ?", (draft_id,)
-            ).fetchone()[0]
-            if count != len(plan.meals):
-                return False
-            needs = [Need.model_validate(item) for item in json.loads(row["needs"])]
-            if not needs:
-                return False
-            self._stock(
-                db,
-                [need.name for need in needs],
-                (today or datetime.now(KST).date()).isoformat(),
-            )
-            db.executemany(
-                """
-                INSERT INTO weekly_purchases(item, display_name, needed_on) VALUES (?, ?, ?)
-                ON CONFLICT(item) DO UPDATE SET
-                    display_name = excluded.display_name,
-                    needed_on = min(weekly_purchases.needed_on, excluded.needed_on)
-                """,
-                [
-                    (normalized(need.name), need.name, need.needed_on.isoformat())
-                    for need in needs
-                ],
-            )
-            db.execute(
-                "UPDATE weekly_drafts SET shopping = 'approved' WHERE id = ?",
-                (draft_id,),
-            )
-            db.execute("UPDATE weekly_meta SET revision = revision + 1 WHERE id = 1")
-            self.store._log(
-                db,
-                f"{plan.start}:week",
-                "weekly_shopping_approved",
-                {"count": len(needs)},
-            )
-            return True
+            return self._approve_shopping(db, draft_id, today=today)
+
+    def _approve_shopping(
+        self, db: sqlite3.Connection, draft_id: int, *, today: date | None = None
+    ) -> bool:
+        row = db.execute(
+            """
+            SELECT * FROM weekly_drafts WHERE id = ? AND status = 'approved'
+            AND shopping = 'pending'
+            """,
+            (draft_id,),
+        ).fetchone()
+        if row is None or not self._eligible(db, row, "shopping"):
+            return False
+        plan = WeeklyPlan.model_validate_json(row["plan"])
+        needs = [Need.model_validate(item) for item in json.loads(row["needs"])]
+        if not needs:
+            return False
+        self._stock(
+            db,
+            [need.name for need in needs],
+            (today or datetime.now(KST).date()).isoformat(),
+        )
+        db.executemany(
+            """
+            INSERT INTO weekly_purchases(item, display_name, needed_on) VALUES (?, ?, ?)
+            ON CONFLICT(item) DO UPDATE SET
+                display_name = excluded.display_name,
+                needed_on = min(weekly_purchases.needed_on, excluded.needed_on)
+            """,
+            [
+                (normalized(need.name), need.name, need.needed_on.isoformat())
+                for need in needs
+            ],
+        )
+        db.execute(
+            "UPDATE weekly_drafts SET shopping = 'approved' WHERE id = ?",
+            (draft_id,),
+        )
+        db.execute("UPDATE weekly_meta SET revision = revision + 1 WHERE id = 1")
+        self.store._log(
+            db,
+            f"{plan.start}:week",
+            "weekly_shopping_approved",
+            {"count": len(needs)},
+        )
+        return True
 
     def ask_sunday(self, now: datetime) -> None:
         local = now.astimezone(KST)

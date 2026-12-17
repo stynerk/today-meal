@@ -13,6 +13,7 @@ from .kakao_notices import KakaoFailure
 from .recipe_links import recipe_url
 from .service import MealService, ProposalUnavailable, format_breakfast_reminder
 from .state import BREAKFAST_REMINDER, REMINDER_HELD, Action
+from .weekly_approval import Approval, CardKind, WeeklyTarget
 from .weekly_messages import discord_weekly_parts
 
 log = logging.getLogger(__name__)
@@ -192,6 +193,196 @@ class HouseholdButton(
         await interaction.followup.send(message, ephemeral=True)
 
 
+class WeeklyEditModal(discord.ui.Modal):
+    def __init__(self, target: WeeklyTarget, source: discord.Message):
+        super().__init__(title="어떻게 바꿀까요?", timeout=300)
+        self.target = target
+        self.source = source
+        self.change = discord.ui.TextInput(
+            label="바꿀 내용",
+            placeholder="빼기: 우유, 추가: 두부"
+            if target.kind == "shopping"
+            else "목요일 저녁 카레, 금요일 아침 빵",
+            style=discord.TextStyle.paragraph,
+            max_length=500,
+        )
+        self.add_item(self.change)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        client = cast(MealBot, interaction.client)
+        if not can_answer(
+            interaction.user.id,
+            interaction.channel_id,
+            client.owner_id,
+            client.channel_id,
+        ):
+            await interaction.response.send_message(
+                "이 초안을 수정할 권한이 없어요.", ephemeral=True
+            )
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            channel = client.private_channel()
+            if (
+                await asyncio.to_thread(
+                    client.meals.weekly.notice_message_target, self.source.id
+                )
+                != self.target
+            ):
+                await interaction.followup.send(
+                    "이 메시지에서 초안을 확인할 수 없어요.", ephemeral=True
+                )
+                return
+            now = datetime.now(KST)
+            result = await asyncio.to_thread(
+                client.meals.weekly_edit,
+                interaction.id,
+                self.change.value,
+                now,
+                self.target,
+            )
+            await interaction.followup.send(
+                result, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+            )
+            await disable_weekly_card(client, self.source, self.target, now)
+            await client.send_weekly_notices(channel)
+        except (ChannelUnavailable, discord.HTTPException, OSError) as exc:
+            log.warning("Discord 주간 수정 처리 오류 (%s)", type(exc).__name__)
+
+
+async def disable_weekly_card(
+    client: "MealBot", source: discord.Message, target: WeeklyTarget, now: datetime
+) -> None:
+    if not await asyncio.to_thread(
+        client.meals.weekly.target_available, target, now.date()
+    ):
+        try:
+            await source.edit(view=weekly_buttons(target, disabled=True))
+        except discord.HTTPException:
+            log.warning("이미 처리한 주간 승인 버튼을 비활성화하지 못했어요.")
+
+
+class WeeklyButton(
+    discord.ui.DynamicItem[discord.ui.Button],
+    template=r"meal-weekly:(?P<draft>[0-9]{1,9}):(?P<kind>plan|shopping):(?P<action>approve|edit)",
+):
+    def __init__(self, target: WeeklyTarget, approve: bool, *, disabled: bool = False):
+        action = "approve" if approve else "edit"
+        super().__init__(
+            discord.ui.Button(
+                label="승인" if approve else "수정",
+                style=discord.ButtonStyle.primary
+                if approve
+                else discord.ButtonStyle.secondary,
+                custom_id=f"meal-weekly:{target.draft_id}:{target.kind}:{action}",
+                disabled=disabled,
+            )
+        )
+        self.target = target
+        self.approve = approve
+
+    @classmethod
+    async def from_custom_id(
+        cls,
+        interaction: discord.Interaction,
+        item: discord.ui.Item,
+        match: re.Match[str],
+    ) -> "WeeklyButton":
+        return cls(
+            WeeklyTarget(int(match["draft"]), cast(CardKind, match["kind"])),
+            match["action"] == "approve",
+        )
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        client = cast(MealBot, interaction.client)
+        source = interaction.message
+        if (
+            not can_answer(
+                interaction.user.id,
+                interaction.channel_id,
+                client.owner_id,
+                client.channel_id,
+            )
+            or source is None
+        ):
+            await interaction.response.send_message(
+                "이 초안에 답할 권한이 없어요.", ephemeral=True
+            )
+            return
+        now = datetime.now(KST)
+        if not self.approve:
+            try:
+                client.private_channel()
+                if (
+                    await asyncio.to_thread(
+                        client.meals.weekly.notice_message_target, source.id
+                    )
+                    != self.target
+                ):
+                    await interaction.response.send_message(
+                        "이 메시지에서 초안을 확인할 수 없어요.", ephemeral=True
+                    )
+                elif await asyncio.to_thread(
+                    client.meals.weekly.target_available, self.target, now.date()
+                ):
+                    await interaction.response.send_modal(
+                        WeeklyEditModal(self.target, source)
+                    )
+                else:
+                    result = await asyncio.to_thread(
+                        client.meals.weekly.approval_problem,
+                        self.target.draft_id,
+                        self.target.kind,
+                        now.date(),
+                    )
+                    await interaction.response.send_message(result, ephemeral=True)
+                    await disable_weekly_card(client, source, self.target, now)
+            except ChannelUnavailable:
+                await interaction.response.send_message(
+                    "비공개 채널을 확인할 수 없어요.", ephemeral=True
+                )
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            channel = client.private_channel()
+            if (
+                await asyncio.to_thread(
+                    client.meals.weekly.notice_message_target, source.id
+                )
+                != self.target
+            ):
+                await interaction.followup.send(
+                    "이 메시지에서 초안을 확인할 수 없어요.", ephemeral=True
+                )
+                return
+            result = await asyncio.to_thread(
+                client.meals.weekly_approval,
+                Approval(self.target.kind, self.target.draft_id),
+                now,
+                self.target,
+            )
+            await disable_weekly_card(client, source, self.target, now)
+            await interaction.followup.send(result, ephemeral=True)
+        except Exception as exc:  # noqa: BLE001 — keep private input and provider details out of logs.
+            log.warning("Discord 주간 버튼 처리 오류 (%s)", type(exc).__name__)
+            if not interaction.is_expired():
+                await interaction.followup.send(
+                    "응답을 처리하지 못했어요.", ephemeral=True
+                )
+            return
+        try:
+            await client.send_weekly_notices(channel)
+        except Exception as exc:  # noqa: BLE001 — the next bot tick handles outstanding notices.
+            log.warning("Discord 주간 메시지 발송 오류 (%s)", type(exc).__name__)
+
+
+def weekly_buttons(target: WeeklyTarget, *, disabled: bool = False) -> discord.ui.View:
+    view = discord.ui.View(timeout=None)
+    view.add_item(WeeklyButton(target, True, disabled=disabled))
+    view.add_item(WeeklyButton(target, False, disabled=disabled))
+    return view
+
+
 def button_choices(
     kind: str, has_preference: bool = False, *, tomorrow: bool = False
 ) -> tuple[tuple[Action, str], ...]:
@@ -229,7 +420,7 @@ class MealBot(discord.Client):
         self.kakao_warning: str | None = None
 
     async def setup_hook(self) -> None:
-        self.add_dynamic_items(MealButton, HouseholdButton)
+        self.add_dynamic_items(MealButton, HouseholdButton, WeeklyButton)
         self.meal_timer.start()
         self.model_retry_timer.start()
         if self.meals.board:
@@ -242,8 +433,24 @@ class MealBot(discord.Client):
             ident, content = notice
             succeeded = False
             try:
-                for part in discord_weekly_parts(content):
-                    await channel.send(part, suppress_embeds=True)
+                target = await asyncio.to_thread(
+                    self.meals.weekly.notice_target, ident, datetime.now(KST).date()
+                )
+                parts = discord_weekly_parts(content)
+                for index, part in enumerate(parts, start=1):
+                    if target and index == len(parts):
+                        sent = await channel.send(
+                            part,
+                            suppress_embeds=True,
+                            view=weekly_buttons(target),
+                            allowed_mentions=discord.AllowedMentions.none(),
+                        )
+                    else:
+                        sent = await channel.send(part, suppress_embeds=True)
+                    if target:
+                        await asyncio.to_thread(
+                            self.meals.weekly.record_notice_message, sent.id, target
+                        )
                 succeeded = True
             finally:
                 await asyncio.to_thread(
@@ -372,6 +579,7 @@ class MealBot(discord.Client):
                     message.id,
                     message.content,
                     datetime.now(KST),
+                    reference_id=reference_id,
                 )
                 if reply is not None:
                     await channel.send(reply)
