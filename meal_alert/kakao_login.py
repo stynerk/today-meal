@@ -165,9 +165,7 @@ def kakao_login(
         ("refresh_token", "KAKAO_REFRESH_TOKEN"),
     ):
         value = payload.get(name)
-        if not isinstance(value, str) or not value or any(
-            ch.isspace() for ch in value
-        ):
+        if not isinstance(value, str) or not value or any(ch.isspace() for ch in value):
             raise KakaoLoginError("카카오 토큰 응답 형식이 예상과 달라요.")
         tokens[key] = value
     scopes = payload.get("scope")

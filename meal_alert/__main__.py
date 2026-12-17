@@ -439,7 +439,9 @@ def parse_args() -> argparse.Namespace:
         "kakao-login", help="카카오 로그인 후 본인 메시지 토큰을 비공개 .env에 저장"
     )
     login.add_argument(
-        "--test-send", action="store_true", help="저장 뒤 본인 카카오톡으로 시험 메시지 한 통"
+        "--test-send",
+        action="store_true",
+        help="저장 뒤 본인 카카오톡으로 시험 메시지 한 통",
     )
     retry = commands.add_parser(
         "model-failure-replay", help="모델 호출 실패와 90초 후 재시도를 가상으로 재생"
