@@ -188,10 +188,12 @@ board_replay_dir="$(mktemp -d)"
 
 ## 11. 카카오톡 알림
 
-- 주간 계획 승인 시 끼니별 메뉴, 승인 날짜까지 필요한 장보기 후보, 노션 보드 버튼을 보냅니다. 22:00에는 다음 날 아침을, 07:30과 17:30에는 당일 아침과 저녁을 보냅니다. 끼니 알림에 조리 시간과 순서가 포함됩니다. 기본 텍스트 템플릿의 200자 한도에 맞춰 긴 내용은 여러 메시지로 나뉩니다. [카카오 메시지 템플릿](https://developers.kakao.com/docs/ko/message-template/default#text)
+- 주간 계획 승인 시 끼니별 메뉴, 승인 날짜까지 필요한 장보기 후보, 노션 보드 버튼을 보냅니다. 22:00에는 다음 날 아침을, 07:30과 17:30에는 당일 아침과 저녁을 보냅니다. 글 형식의 끼니 알림에는 조리 시간과 순서가 포함됩니다. 기본 텍스트 템플릿의 200자 한도에 맞춰 긴 내용은 여러 메시지로 나뉩니다. [카카오 메시지 템플릿](https://developers.kakao.com/docs/ko/message-template/default#text)
 - 끼니 시각에 노션 보드의 담당을 확인하고 해당 담당에게 보냅니다. 보드를 읽지 못했거나 외식이거나 수신자를 특정할 수 없는 담당 댓글은 보류합니다. 07:30 카카오 알림의 담당과 메뉴는 그 시점의 보드와 승인 계획을 따릅니다. 전날 Discord에서 건너뛰면 그 아침도 보류합니다.
 - 실전에서는 본인 계정의 나와의 채팅방으로 보냅니다. 배우자는 가상 재생에 등장하고, 실전에서는 기존 부부 단톡방에 고정한 보드 링크를 사용합니다.
-- 발송 또는 토큰 갱신이 실패하면 Discord에 알리고 해당 카카오 알림의 남은 내용을 건너뜁니다. 재시작 시 발송 여부가 불명확하거나 유효 시각을 넘긴 알림은 다시 보내지 않습니다. 결정과 실제로 전송된 내용은 로컬 판단 기록에 남습니다.
+- 사용자 템플릿을 설정하면 끼니 알림은 한 끼니, 주간 계획은 날짜별 아침과 저녁을 리스트 카드에 담습니다. 월요일 아침을 일요일 22:00에 보내도 카드에는 월요일이 표시됩니다. 주간 장보기 정보는 글로 함께 보냅니다.
+- 레시피 검색 링크는 그대로 사용하며 검색 결과의 이미지는 읽지 않습니다. 사용할 수 있는 직접 레시피 페이지에서는 5초 안에 대표 이미지 주소를 확인하고, 없으면 이미지 없이 보냅니다.
+- 카드 발송이 실패하면 해당 끼니나 날짜의 기존 글로 전환합니다. 글도 실패하면 Discord 한 줄 안내를 보내고 남은 내용을 건너뜁니다. 재시작 시 발송 여부가 불명확하거나 유효 시각을 넘긴 알림은 다시 보내지 않습니다. 카드 판단 기록에는 템플릿 번호, 인자 이름, 이미지 사용 여부를 남깁니다.
 
 ### 카카오 연결 설정
 
@@ -204,6 +206,7 @@ board_replay_dir="$(mktemp -d)"
    ```
 
 4. 기존 Discord와 노션 연결을 설정한 실행 호스트에서 `KAKAO_ENV_FILE`에 비공개 파일의 절대 경로를, `KAKAO_BOARD_URL`에 공유할 노션 보드의 HTTPS 주소를 지정합니다. 운영 명령은 6절과 같습니다. 이 두 설정을 생략한 환경은 Discord 경로만 실행합니다. 이후 토큰 갱신으로 받은 값도 이 파일에 저장됩니다.
+5. 리스트 카드가 승인되면 같은 카카오 전용 파일에 `KAKAO_TEMPLATE_ID`를 추가합니다. 값을 비우면 기존 글 형식으로 보냅니다. 3칸 템플릿 `140080`은 가상 재생에서 사용했습니다. 실제 카카오의 빈 슬롯 표시와 외부 레시피 도메인 동작은 연결 후 확인해야 합니다. [카카오 사용자 정의 템플릿 발송](https://developers.kakao.com/docs/ko/kakaotalk-message/rest-api#send-me-custom)
 
 ### 키 없는 재생
 
@@ -213,6 +216,14 @@ kakao_replay_dir=$(mktemp -d)
 .venv/bin/python -m meal_alert history --replay --data-dir "$kakao_replay_dir"
 .venv/bin/python -m meal_alert kakao-replay --data-dir "$(mktemp -d)" --failure send
 .venv/bin/python -m meal_alert kakao-replay --data-dir "$(mktemp -d)" --failure refresh
+```
+
+카드 성공(검색 링크, 이미지 없음), 글 전환, Discord 안내는 키 없이 각각 재생합니다.
+
+```bash
+for scenario in success text-fallback discord-fallback; do
+  .venv/bin/python -m meal_alert kakao-replay --data-dir "$(mktemp -d)" --card-scenario "$scenario"
+done
 ```
 
 ## 12. 모델 호출 실패 재생

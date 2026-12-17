@@ -14,6 +14,7 @@ from urllib.request import Request, build_opener
 
 from .notion_board import NoRedirect
 
+SELF_TEMPLATE = "https://kapi.kakao.com/v2/api/talk/memo/send"
 SELF_SEND = "https://kapi.kakao.com/v2/api/talk/memo/default/send"
 REFRESH = "https://kauth.kakao.com/oauth/token"
 KEYS = {
@@ -21,6 +22,7 @@ KEYS = {
     "KAKAO_ACCESS_TOKEN",
     "KAKAO_REFRESH_TOKEN",
     "KAKAO_CLIENT_SECRET",
+    "KAKAO_TEMPLATE_ID",
 }
 Post = Callable[[str, dict[str, str], str | None], tuple[int, Any]]
 RecipeButtons = tuple[tuple[str, str], ...]
@@ -62,7 +64,9 @@ def validate_env_file(path: Path) -> None:
         raise ValueError("카카오 비공개 .env 파일의 소유자와 600 권한을 확인하세요.")
 
 
-def read_values(path: Path) -> tuple[list[str], dict[str, str]]:
+def read_values(
+    path: Path, *, require_auth: bool = True
+) -> tuple[list[str], dict[str, str]]:
     validate_env_file(path)
     lines = path.read_text(encoding="utf-8").splitlines()
     values: dict[str, str] = {}
@@ -77,7 +81,9 @@ def read_values(path: Path) -> tuple[list[str], dict[str, str]]:
         if key in values or any(ch.isspace() for ch in value):
             raise ValueError("카카오 .env 설정을 확인하세요.")
         values[key] = value
-    if not values.get("KAKAO_REST_API_KEY") or not values.get("KAKAO_REFRESH_TOKEN"):
+    if require_auth and not (
+        values.get("KAKAO_REST_API_KEY") and values.get("KAKAO_REFRESH_TOKEN")
+    ):
         raise ValueError("카카오 .env 설정을 확인하세요.")
     return lines, values
 
@@ -113,9 +119,16 @@ def token_from(payload: dict[str, Any], key: str) -> str:
 
 
 class KakaoSelf:
-    def __init__(self, env_path: Path, *, post: Post = post_form):
+    def __init__(
+        self,
+        env_path: Path,
+        *,
+        post: Post = post_form,
+        template_id: int | None = None,
+    ):
         self._env_path = env_path
         self._post = post
+        self.template_id = template_id
 
     def _refresh(self, lines: list[str], values: dict[str, str]) -> str:
         form = {
@@ -137,9 +150,11 @@ class KakaoSelf:
             raise KakaoError("refresh") from None
         return tokens["KAKAO_ACCESS_TOKEN"]
 
-    def _send_once(self, template: str, access_token: str) -> tuple[int, Any]:
+    def _send_once(
+        self, url: str, form: dict[str, str], access_token: str
+    ) -> tuple[int, Any]:
         try:
-            return self._post(SELF_SEND, {"template_object": template}, access_token)
+            return self._post(url, form, access_token)
         except (OSError, ValueError):
             raise KakaoError("send") from None
 
@@ -160,7 +175,20 @@ class KakaoSelf:
             payload["buttons"] = buttons
         else:
             payload["button_title"] = "식단 보드 열기"
-        template = json.dumps(payload, ensure_ascii=False)
+        self._send(
+            SELF_SEND, {"template_object": json.dumps(payload, ensure_ascii=False)}
+        )
+
+    def send_template(self, template_id: int, arguments: dict[str, str]) -> None:
+        self._send(
+            SELF_TEMPLATE,
+            {
+                "template_id": str(template_id),
+                "template_args": json.dumps(arguments, ensure_ascii=False),
+            },
+        )
+
+    def _send(self, url: str, form: dict[str, str]) -> None:
         try:
             from fcntl import LOCK_EX, flock
 
@@ -172,10 +200,10 @@ class KakaoSelf:
                 lines, values = read_values(self._env_path)
                 existing = values.get("KAKAO_ACCESS_TOKEN")
                 token = existing or self._refresh(lines, values)
-                status, payload = self._send_once(template, token)
+                status, payload = self._send_once(url, form, token)
                 if status == 401 and existing:
                     status, payload = self._send_once(
-                        template, self._refresh(lines, values)
+                        url, form, self._refresh(lines, values)
                     )
         except (ImportError, OSError, ValueError):
             raise KakaoError("refresh") from None

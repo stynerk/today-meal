@@ -10,7 +10,8 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from .domain import KST, Need
-from .kakao_self import KakaoError, RecipeButtons
+from .kakao_cards import CardMeal, KakaoCard, RecipeImage, recipe_image
+from .kakao_self import KakaoError, KakaoSelf, RecipeButtons
 from .recipe_links import recipe_url
 from .state import Store
 from .weekly_messages import (
@@ -26,6 +27,7 @@ from .weekly_plan import PlannedMeal, WeeklyPlan
 Recipient = Literal["owner", "spouse"]
 RECIPIENTS: tuple[Recipient, ...] = ("owner", "spouse")
 Send = Callable[[str, str, RecipeButtons], None]
+SendTemplate = Callable[[int, dict[str, str]], None]
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS kakao_events (
     key TEXT PRIMARY KEY
@@ -85,6 +87,13 @@ class KakaoPart:
     recipes: RecipeButtons = ()
 
 
+@dataclass(frozen=True)
+class KakaoDelivery:
+    fallback: list[KakaoPart]
+    card: KakaoCard | None = None
+    extra: tuple[KakaoPart, ...] = ()
+
+
 def date_parts(
     heading: str, lines: Sequence[str], recipes: RecipeButtons = ()
 ) -> list[KakaoPart]:
@@ -95,22 +104,29 @@ def date_parts(
     ]
 
 
-def weekly_parts(
+def weekly_deliveries(
     plan: WeeklyPlan,
     needs: list[Need],
     today: date,
     *,
     confirm_needs: Sequence[Need] = (),
-) -> list[KakaoPart]:
+) -> list[KakaoDelivery]:
     end = plan.start + timedelta(days=6)
     by_meal = shopping_by_meal(plan, needs)
-    parts = [
-        KakaoPart(f"주간 식단 승인 · {date_heading(plan.start)} ~ {date_heading(end)}")
+    deliveries = [
+        KakaoDelivery(
+            [
+                KakaoPart(
+                    f"주간 식단 승인 · {date_heading(plan.start)} ~ {date_heading(end)}"
+                )
+            ]
+        )
     ]
     for day, meals in plan_days(plan):
         lines = []
         shopping_lines = []
         recipes = []
+        card_meals = []
         for meal in meals:
             label = "아침" if meal.meal == "breakfast" else "저녁"
             menu = meal_display_name(meal)
@@ -120,31 +136,65 @@ def weekly_parts(
                 else (" · 확정" if meal.fixed_menu else "")
             )
             lines.append(f"- [{label}] {menu}{detail}")
-            if meal.menu:
-                recipes.append((f"{label} 레시피", recipe_url(meal.menu)))
+            link = recipe_url(meal.menu) if meal.menu else ""
+            card_meals.append(CardMeal(f"[{label}] {menu}", link))
+            if link:
+                recipes.append((f"{label} 레시피", link))
             if groceries := by_meal.get(meal.key):
                 shopping_lines.extend(
                     f"- [{label}] 살 재료 · {shopping_item_label(need)} · {need.needed_on:%m-%d}까지"
                     for need in groceries
                 )
-        parts.extend(
-            date_parts(date_heading(day), [*lines, *shopping_lines], tuple(recipes))
+        heading = date_heading(day)
+        deliveries.append(
+            KakaoDelivery(
+                date_parts(heading, [*lines, *shopping_lines], tuple(recipes)),
+                KakaoCard(day.isoformat(), tuple(card_meals)),
+                tuple(date_parts(heading, shopping_lines)),
+            )
         )
     totals = shopping_totals(needs, by_meal)
     buys_today = [
         shopping_item_label(need) for need in totals if need.needed_on <= today
     ]
-    parts.extend(date_parts("오늘 살 것", [", ".join(buys_today) or "없어요"]))
-    parts.extend(
-        date_parts(
-            "한 번에 살 목록", [", ".join(map(shopping_item_label, totals)) or "없어요"]
-        )
+    deliveries.extend(
+        [
+            KakaoDelivery(
+                date_parts("오늘 살 것", [", ".join(buys_today) or "없어요"])
+            ),
+            KakaoDelivery(
+                date_parts(
+                    "한 번에 살 목록",
+                    [", ".join(map(shopping_item_label, totals)) or "없어요"],
+                )
+            ),
+        ]
     )
     if confirm_needs:
-        parts.extend(
-            date_parts("집에 있나요?", [", ".join(need.name for need in confirm_needs)])
+        deliveries.append(
+            KakaoDelivery(
+                date_parts(
+                    "집에 있나요?", [", ".join(need.name for need in confirm_needs)]
+                )
+            )
         )
-    return parts
+    return deliveries
+
+
+def weekly_parts(
+    plan: WeeklyPlan,
+    needs: list[Need],
+    today: date,
+    *,
+    confirm_needs: Sequence[Need] = (),
+) -> list[KakaoPart]:
+    return [
+        part
+        for delivery in weekly_deliveries(
+            plan, needs, today, confirm_needs=confirm_needs
+        )
+        for part in delivery.fallback
+    ]
 
 
 def meal_text(meal: PlannedMeal, at: datetime) -> list[str]:
@@ -159,16 +209,47 @@ def meal_text(meal: PlannedMeal, at: datetime) -> list[str]:
     ]
 
 
-def meal_parts(meal: PlannedMeal, at: datetime) -> list[KakaoPart]:
+def meal_delivery(meal: PlannedMeal, at: datetime) -> KakaoDelivery:
     lines = meal_text(meal, at)
     assert meal.proposal is not None  # meal_text requires a proposal.
-    return date_parts(
-        lines[0], lines[1:], (("레시피", recipe_url(meal.proposal.menu)),)
+    label = "아침" if meal.meal == "breakfast" else "저녁"
+    link = recipe_url(meal.proposal.menu)
+    return KakaoDelivery(
+        date_parts(lines[0], lines[1:], (("레시피", link),)),
+        KakaoCard(
+            meal.day.isoformat(), (CardMeal(f"[{label}] {meal.proposal.menu}", link),)
+        ),
     )
 
 
+def decode_deliveries(content: str) -> list[KakaoDelivery]:
+    def decode_part(part: str | dict) -> KakaoPart:
+        if isinstance(part, str):
+            return KakaoPart(part)
+        return KakaoPart(part["text"], tuple(map(tuple, part["recipes"])))
+
+    deliveries = []
+    for item in json.loads(content):
+        if isinstance(item, str) or "fallback" not in item:
+            deliveries.append(KakaoDelivery([decode_part(item)]))
+            continue
+        card = item["card"]
+        deliveries.append(
+            KakaoDelivery(
+                [decode_part(part) for part in item["fallback"]],
+                KakaoCard(
+                    card["day"], tuple(CardMeal(**meal) for meal in card["meals"])
+                )
+                if card
+                else None,
+                tuple(decode_part(part) for part in item["extra"]),
+            )
+        )
+    return deliveries
+
+
 def meal_key(event_key: str, at: datetime) -> str:
-    return f"{event_key}:{at:%H%M}:kakao"
+    return f"{event_key}:{at.astimezone(KST):%H%M}:kakao"
 
 
 @dataclass(frozen=True)
@@ -190,19 +271,34 @@ class KakaoNotices:
         sender: Send,
         *,
         replay_spouse: Send | None = None,
+        template: tuple[int, SendTemplate] | None = None,
+        image_for: RecipeImage = recipe_image,
     ):
         self.store = store
         self.board_url = validate_board_url(board_url)
         self._sender = sender
         self._replay_spouse = replay_spouse
+        self._template = template
+        self._image_for = image_for
         with store.transaction() as db:
             db.executescript(SCHEMA)
+
+    @classmethod
+    def for_self(
+        cls, store: Store, board_url: str, sender: KakaoSelf
+    ) -> "KakaoNotices":
+        template = (
+            (sender.template_id, sender.send_template)
+            if sender.template_id is not None
+            else None
+        )
+        return cls(store, board_url, sender.send, template=template)
 
     def _queue(
         self,
         db: sqlite3.Connection,
         event: str,
-        parts: Sequence[KakaoPart],
+        deliveries: Sequence[KakaoDelivery],
         recipients: tuple[Recipient, ...],
         reason: str | None,
         expires_at: datetime,
@@ -239,9 +335,18 @@ class KakaoNotices:
                         event,
                         recipient,
                         json.dumps(
-                            [asdict(part) for part in parts], ensure_ascii=False
+                            (
+                                [asdict(delivery) for delivery in deliveries]
+                                if recipient == "owner" and self._template is not None
+                                else [
+                                    asdict(part)
+                                    for delivery in deliveries
+                                    for part in delivery.fallback
+                                ]
+                            ),
+                            ensure_ascii=False,
                         ),
-                        expires_at.isoformat(),
+                        expires_at.astimezone(KST).isoformat(),
                     ),
                 )
 
@@ -258,7 +363,12 @@ class KakaoNotices:
         self._queue(
             db,
             f"{plan.start}:week:{draft_id}:kakao",
-            weekly_parts(plan, needs, approved_at.date(), confirm_needs=confirm_needs),
+            weekly_deliveries(
+                plan,
+                needs,
+                approved_at.astimezone(KST).date(),
+                confirm_needs=confirm_needs,
+            ),
             RECIPIENTS,
             None,
             approved_at + timedelta(minutes=30),
@@ -270,7 +380,7 @@ class KakaoNotices:
         self._queue(
             db,
             f"{key}:model-failure:kakao",
-            [KakaoPart(notice)],
+            [KakaoDelivery([KakaoPart(notice)])],
             ("owner",),
             "실패 안내는 본인에게만 보내요.",
             queued_at.astimezone(KST) + timedelta(minutes=30),
@@ -288,7 +398,9 @@ class KakaoNotices:
             self._queue(
                 db,
                 meal_key(event_key, at),
-                meal_parts(planned, at) if planned and recipients else [],
+                [meal_delivery(planned, at.astimezone(KST))]
+                if planned and recipients
+                else [],
                 recipients,
                 reason,
                 at + timedelta(minutes=5),
@@ -347,25 +459,49 @@ class KakaoNotices:
                 {"recipient": row["recipient"]},
             )
         recipient = row["recipient"]
-        content = json.loads(row["content"])
+        deliveries = decode_deliveries(row["content"])
         sender = self._sender if recipient == "owner" else self._replay_spouse
         result: bool | KakaoFailure = True
         sent: list[str] = []
+        cards: list[tuple[str, dict]] = []
+        parts_skipped = sum(len(delivery.fallback) for delivery in deliveries)
+        template = self._template if recipient == "owner" else None
         if sender is not None:
             try:
                 deadline = monotonic() + 45
-                for part in content:
+                for delivery in deliveries:
                     if monotonic() >= deadline:
                         raise KakaoError("send")
-                    # Outbox entries created before recipe buttons used plain strings.
-                    text = part if isinstance(part, str) else part["text"]
-                    recipes = (
-                        ()
-                        if isinstance(part, str)
-                        else tuple(map(tuple, part["recipes"]))
-                    )
-                    sender(text, self.board_url, recipes)
-                    sent.append(text)
+                    parts: Sequence[KakaoPart] = delivery.fallback
+                    card_failed = False
+                    if delivery.card is not None and template is not None:
+                        template_id, send_template = template
+                        args = delivery.card.arguments(self.board_url, self._image_for)
+                        details = {
+                            "template_id": template_id,
+                            "argument_names": sorted(args),
+                            "image_used": any(
+                                value
+                                for key, value in args.items()
+                                if key.startswith("img")
+                            ),
+                        }
+                        try:
+                            send_template(template_id, args)
+                        except KakaoError:
+                            card_failed = True
+                            cards.append(("kakao_card_failed", details))
+                        else:
+                            cards.append(("kakao_card_sent", details))
+                            parts = delivery.extra
+                            parts_skipped += len(parts) - len(delivery.fallback)
+                    for index, part in enumerate(parts):
+                        # Always try the first fallback message for a rejected card.
+                        if (not card_failed or index > 0) and monotonic() >= deadline:
+                            raise KakaoError("send")
+                        sender(part.text, self.board_url, part.recipes)
+                        sent.append(part.text)
+                        parts_skipped -= 1
             except KakaoError as exc:
                 result = KakaoFailure(
                     exc.stage,
@@ -381,10 +517,14 @@ class KakaoNotices:
                     row["id"],
                 ),
             )
+            for action, card_details in cards:
+                self.store._log(db, row["event"], action, card_details)
             details = {
                 "recipient": recipient,
                 "sent": sent,
-                "board_link_included": bool(sent),
+                "board_link_included": bool(
+                    sent or any(action == "kakao_card_sent" for action, _ in cards)
+                ),
             }
             if sender is None:
                 self.store._log(
@@ -404,7 +544,7 @@ class KakaoNotices:
                     {
                         **details,
                         "reason": result.stage,
-                        "parts_skipped": len(content) - len(sent),
+                        "parts_skipped": parts_skipped,
                     },
                 )
             else:
