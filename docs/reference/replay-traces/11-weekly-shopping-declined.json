@@ -1,0 +1,152 @@
+{
+  "case": "11-weekly-shopping-declined",
+  "summary": "가상 가족이 장보기 수정 창에서 우유를 빼 달라고 해 구매 후보에서 제거했고, 새 목록을 승인할 때도 우유는 담지 않았습니다.",
+  "source": "synthetic-replay",
+  "discord": "simulated",
+  "notion": "simulated",
+  "model": "synthetic-response",
+  "weekly_plans_generated": 1,
+  "evidence": {
+    "input": "빼기: 우유",
+    "modal_reply": "바뀐 내용을 새 초안에서 확인해 주세요.",
+    "removed_item": "우유",
+    "before_approval_items": 0,
+    "approval_reply": "장보기 목록에 담았어요.",
+    "approved_items": [
+      "달걀",
+      "두부",
+      "바나나",
+      "식빵",
+      "치즈",
+      "사과",
+      "요거트"
+    ]
+  },
+  "shopping_list": [
+    {
+      "name": "달걀",
+      "needed_on": "2026-12-21"
+    },
+    {
+      "name": "두부",
+      "needed_on": "2026-12-21"
+    },
+    {
+      "name": "바나나",
+      "needed_on": "2026-12-21"
+    },
+    {
+      "name": "식빵",
+      "needed_on": "2026-12-21"
+    },
+    {
+      "name": "치즈",
+      "needed_on": "2026-12-21"
+    },
+    {
+      "name": "사과",
+      "needed_on": "2026-12-23"
+    },
+    {
+      "name": "요거트",
+      "needed_on": "2026-12-23"
+    }
+  ],
+  "trace": [
+    {
+      "sequence": 1,
+      "event_key": "2026-12-21:week",
+      "action": "tool_called",
+      "details": {
+        "tool": "read_board",
+        "result": {
+          "feedback_count": 0,
+          "approved_item_count": 0
+        }
+      }
+    },
+    {
+      "sequence": 2,
+      "event_key": "2026-12-21:week",
+      "action": "tool_called",
+      "details": {
+        "tool": "read_week_context",
+        "result": {
+          "start": "2026-12-21",
+          "meal_count": 14,
+          "fixed_slots": [],
+          "skipped_slots": [],
+          "approved_item_count": 11,
+          "preference_count": 1
+        }
+      }
+    },
+    {
+      "sequence": 3,
+      "event_key": "2026-12-21:week",
+      "action": "weekly_draft_prepared",
+      "details": {
+        "start": "2026-12-21",
+        "meal_count": 14
+      }
+    },
+    {
+      "sequence": 4,
+      "event_key": "2026-12-21:week",
+      "action": "weekly_plan_approved",
+      "details": {
+        "meal_count": 14
+      }
+    },
+    {
+      "sequence": 5,
+      "event_key": "2026-12-21:week",
+      "action": "weekly_change_prepared",
+      "details": {
+        "reason": "장보기 목록을 수정했어요.",
+        "source_shopping_draft": 1,
+        "changed_meals": [],
+        "shopping_dates": [
+          {
+            "item": "우유",
+            "before": "2026-12-21",
+            "after": null
+          }
+        ]
+      }
+    },
+    {
+      "sequence": 6,
+      "event_key": "2026-12-21:week",
+      "action": "weekly_plan_approved",
+      "details": {
+        "meal_count": 14
+      }
+    },
+    {
+      "sequence": 7,
+      "event_key": "2026-12-21:week",
+      "action": "weekly_change_approved",
+      "details": {
+        "reason": "장보기 목록을 수정했어요.",
+        "source_shopping_draft": 1,
+        "changed_meals": [],
+        "shopping_dates": [
+          {
+            "item": "우유",
+            "before": "2026-12-21",
+            "after": null
+          }
+        ]
+      }
+    },
+    {
+      "sequence": 8,
+      "event_key": "2026-12-21:week",
+      "action": "weekly_shopping_approved",
+      "details": {
+        "count": 7
+      }
+    }
+  ]
+}

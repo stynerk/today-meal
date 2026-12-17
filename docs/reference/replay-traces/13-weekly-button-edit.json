@@ -1,0 +1,119 @@
+{
+  "case": "13-weekly-button-edit",
+  "summary": "가상 가족이 주간 계획의 수정 버튼과 입력 창으로 저녁을 바꾼 뒤 새 초안의 승인 버튼을 눌러 변경한 계획을 확정했습니다.",
+  "source": "synthetic-replay",
+  "discord": "simulated",
+  "notion": "simulated",
+  "model": "synthetic-response",
+  "weekly_plans_generated": 1,
+  "evidence": {
+    "input": "월요일 저녁 카레",
+    "modal_reply": "바뀐 내용을 새 초안에서 확인해 주세요.",
+    "change_preview": "변경: 12-21(월) [저녁] 두부 밥 → 카레",
+    "original_dinner": "두부 밥",
+    "approved_dinner": "카레",
+    "approval_reply": "주간 식단을 승인했어요."
+  },
+  "shopping_list": [],
+  "trace": [
+    {
+      "sequence": 1,
+      "event_key": "2026-12-21:week",
+      "action": "tool_called",
+      "details": {
+        "tool": "read_board",
+        "result": {
+          "feedback_count": 0,
+          "approved_item_count": 0
+        }
+      }
+    },
+    {
+      "sequence": 2,
+      "event_key": "2026-12-21:week",
+      "action": "tool_called",
+      "details": {
+        "tool": "read_week_context",
+        "result": {
+          "start": "2026-12-21",
+          "meal_count": 14,
+          "fixed_slots": [],
+          "skipped_slots": [],
+          "approved_item_count": 11,
+          "preference_count": 1
+        }
+      }
+    },
+    {
+      "sequence": 3,
+      "event_key": "2026-12-21:week",
+      "action": "weekly_draft_prepared",
+      "details": {
+        "start": "2026-12-21",
+        "meal_count": 14
+      }
+    },
+    {
+      "sequence": 4,
+      "event_key": "2026-12-21:week",
+      "action": "weekly_change_prepared",
+      "details": {
+        "kind": "fixed",
+        "reason": "이미 정한 메뉴를 그대로 넣었어요.",
+        "changed_meals": [
+          "2026-12-21:dinner",
+          "2026-12-22:dinner"
+        ],
+        "relocated_to": "2026-12-22:dinner",
+        "shopping_dates": [
+          {
+            "item": "두부",
+            "before": "2026-12-21",
+            "after": "2026-12-22"
+          }
+        ],
+        "silence_reason": "이미 정한 끼니",
+        "deferred_ingredients": [
+          "감자",
+          "양파"
+        ],
+        "defer_reason": "밀려난 메뉴를 다음 계획 후보로 넘겨요."
+      }
+    },
+    {
+      "sequence": 5,
+      "event_key": "2026-12-21:week",
+      "action": "weekly_plan_approved",
+      "details": {
+        "meal_count": 14
+      }
+    },
+    {
+      "sequence": 6,
+      "event_key": "2026-12-21:week",
+      "action": "weekly_change_approved",
+      "details": {
+        "kind": "fixed",
+        "reason": "이미 정한 메뉴를 그대로 넣었어요.",
+        "changed_meals": [
+          "2026-12-21:dinner",
+          "2026-12-22:dinner"
+        ],
+        "relocated_to": "2026-12-22:dinner",
+        "shopping_dates": [
+          {
+            "item": "두부",
+            "before": "2026-12-21",
+            "after": "2026-12-22"
+          }
+        ],
+        "silence_reason": "이미 정한 끼니",
+        "deferred_ingredients": [
+          "감자",
+          "양파"
+        ],
+        "defer_reason": "밀려난 메뉴를 다음 계획 후보로 넘겨요."
+      }
+    }
+  ]
+}

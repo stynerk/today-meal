@@ -1,0 +1,146 @@
+{
+  "case": "08-weekly-approved",
+  "summary": "가상 가족이 정해 둔 끼니를 포함한 주간 계획을 승인해 14끼니를 보드에 올렸으며, 17시 30분에는 승인한 저녁을 새 모델 호출 없이 보냈습니다.",
+  "source": "synthetic-replay",
+  "discord": "simulated",
+  "notion": "simulated",
+  "model": "synthetic-response",
+  "weekly_plans_generated": 1,
+  "evidence": {
+    "input": "주간 계획 승인 버튼",
+    "approval_reply": "주간 식단을 승인했어요.",
+    "approved_meals": 14,
+    "board_meals": 14,
+    "fixed_meal": "목요일 저녁 · 유부초밥",
+    "sent_dinner": "두부 밥",
+    "dinner_model_calls": 0
+  },
+  "shopping_list": [],
+  "trace": [
+    {
+      "sequence": 1,
+      "event_key": "2026-12-21:week",
+      "action": "tool_called",
+      "details": {
+        "tool": "read_board",
+        "result": {
+          "feedback_count": 0,
+          "approved_item_count": 0
+        }
+      }
+    },
+    {
+      "sequence": 2,
+      "event_key": "2026-12-21:week",
+      "action": "tool_called",
+      "details": {
+        "tool": "read_week_context",
+        "result": {
+          "start": "2026-12-21",
+          "meal_count": 14,
+          "fixed_slots": [
+            "2026-12-24:dinner"
+          ],
+          "skipped_slots": [],
+          "approved_item_count": 11,
+          "preference_count": 1
+        }
+      }
+    },
+    {
+      "sequence": 3,
+      "event_key": "2026-12-21:week",
+      "action": "weekly_draft_prepared",
+      "details": {
+        "start": "2026-12-21",
+        "meal_count": 14
+      }
+    },
+    {
+      "sequence": 4,
+      "event_key": "2026-12-21:week",
+      "action": "weekly_plan_approved",
+      "details": {
+        "meal_count": 14
+      }
+    },
+    {
+      "sequence": 5,
+      "event_key": "board",
+      "action": "tool_called",
+      "details": {
+        "tool": "read_board",
+        "result": {
+          "row_count": 0
+        }
+      }
+    },
+    {
+      "sequence": 6,
+      "event_key": "2026-12-21:dinner",
+      "action": "event_received",
+      "details": {
+        "input": {
+          "scheduled_at": "2026-12-21T17:30:00+09:00",
+          "meal": "dinner",
+          "meal_date": "2026-12-21"
+        },
+        "mode": "replay"
+      }
+    },
+    {
+      "sequence": 7,
+      "event_key": "2026-12-21:dinner",
+      "action": "proposal_prepared",
+      "details": {
+        "proposal_id": 1,
+        "proposal": {
+          "menu": "두부 밥",
+          "reason": "가상 가족이 만들기 쉬운 식사예요.",
+          "minutes": 18,
+          "steps": [
+            "두부를 익혀 밥 위에 얹어요."
+          ],
+          "ingredients": [
+            "두부",
+            "밥"
+          ],
+          "ingredient_amounts": {
+            "두부": "150g"
+          },
+          "event": {
+            "scheduled_at": "2026-12-21T17:30:00+09:00",
+            "meal": "dinner",
+            "meal_date": "2026-12-21"
+          },
+          "available": [],
+          "missing": [
+            "두부",
+            "밥"
+          ],
+          "uncertain": [],
+          "shopping_items": []
+        }
+      }
+    },
+    {
+      "sequence": 8,
+      "event_key": "2026-12-21:dinner",
+      "action": "delivery_started",
+      "details": {
+        "kind": "menu",
+        "proposal_id": 1
+      }
+    },
+    {
+      "sequence": 9,
+      "event_key": "2026-12-21:dinner",
+      "action": "delivered",
+      "details": {
+        "kind": "menu",
+        "proposal_id": 1,
+        "message_id": 103
+      }
+    }
+  ]
+}

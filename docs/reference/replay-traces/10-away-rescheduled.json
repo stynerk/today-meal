@@ -1,0 +1,140 @@
+{
+  "case": "10-away-rescheduled",
+  "summary": "가상 가족이 월요일 저녁 외식을 알려 와 기존 메뉴를 화요일로 옮긴 초안을 만들고, 확인을 받은 뒤 월요일 알림을 보류했습니다.",
+  "source": "synthetic-replay",
+  "discord": "simulated",
+  "notion": "simulated",
+  "model": "synthetic-response",
+  "weekly_plans_generated": 1,
+  "evidence": {
+    "input": "오늘 저녁 외식",
+    "text_reply": "바뀐 끼니와 장보기 날짜를 확인해 주세요.",
+    "held_slot": "2026-12-21:dinner",
+    "moved_menu": "두부 밥",
+    "moved_to": "2026-12-22:dinner"
+  },
+  "shopping_list": [],
+  "trace": [
+    {
+      "sequence": 1,
+      "event_key": "2026-12-21:week",
+      "action": "tool_called",
+      "details": {
+        "tool": "read_board",
+        "result": {
+          "feedback_count": 0,
+          "approved_item_count": 0
+        }
+      }
+    },
+    {
+      "sequence": 2,
+      "event_key": "2026-12-21:week",
+      "action": "tool_called",
+      "details": {
+        "tool": "read_week_context",
+        "result": {
+          "start": "2026-12-21",
+          "meal_count": 14,
+          "fixed_slots": [],
+          "skipped_slots": [],
+          "approved_item_count": 11,
+          "preference_count": 1
+        }
+      }
+    },
+    {
+      "sequence": 3,
+      "event_key": "2026-12-21:week",
+      "action": "weekly_draft_prepared",
+      "details": {
+        "start": "2026-12-21",
+        "meal_count": 14
+      }
+    },
+    {
+      "sequence": 4,
+      "event_key": "2026-12-21:week",
+      "action": "weekly_change_prepared",
+      "details": {
+        "kind": "away",
+        "reason": "외식하는 끼니의 제안을 쉬어요.",
+        "changed_meals": [
+          "2026-12-21:dinner",
+          "2026-12-22:dinner"
+        ],
+        "relocated_to": "2026-12-22:dinner",
+        "shopping_dates": [
+          {
+            "item": "두부",
+            "before": "2026-12-21",
+            "after": "2026-12-22"
+          }
+        ],
+        "silence_reason": "외식 일정",
+        "deferred_ingredients": [
+          "감자",
+          "양파"
+        ],
+        "defer_reason": "밀려난 메뉴를 다음 계획 후보로 넘겨요."
+      }
+    },
+    {
+      "sequence": 5,
+      "event_key": "2026-12-21:week",
+      "action": "weekly_plan_approved",
+      "details": {
+        "meal_count": 14
+      }
+    },
+    {
+      "sequence": 6,
+      "event_key": "2026-12-21:week",
+      "action": "weekly_change_approved",
+      "details": {
+        "kind": "away",
+        "reason": "외식하는 끼니의 제안을 쉬어요.",
+        "changed_meals": [
+          "2026-12-21:dinner",
+          "2026-12-22:dinner"
+        ],
+        "relocated_to": "2026-12-22:dinner",
+        "shopping_dates": [
+          {
+            "item": "두부",
+            "before": "2026-12-21",
+            "after": "2026-12-22"
+          }
+        ],
+        "silence_reason": "외식 일정",
+        "deferred_ingredients": [
+          "감자",
+          "양파"
+        ],
+        "defer_reason": "밀려난 메뉴를 다음 계획 후보로 넘겨요."
+      }
+    },
+    {
+      "sequence": 7,
+      "event_key": "2026-12-21:dinner",
+      "action": "event_received",
+      "details": {
+        "input": {
+          "scheduled_at": "2026-12-21T17:30:00+09:00",
+          "meal": "dinner",
+          "meal_date": "2026-12-21"
+        },
+        "mode": "replay"
+      }
+    },
+    {
+      "sequence": 8,
+      "event_key": "2026-12-21:dinner",
+      "action": "held",
+      "details": {
+        "source": "confirmed_planned_meal",
+        "reason": "외식 일정"
+      }
+    }
+  ]
+}
