@@ -1,7 +1,7 @@
 import json
 import sqlite3
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
@@ -163,17 +163,20 @@ class Store:
                 (expected.key,),
             ).fetchone()
             reason = unavailable
+            previous = json.loads(row["payload"]) if row is not None else {}
+            weekly_alternate = bool(
+                approved_plan is not None and previous.get("weekly_alternate")
+            )
             if reason is None:
                 if (
                     row is None
-                    or row["delivery_state"] != "sent"
-                    or MealEvent.model_validate(json.loads(row["payload"])["event"])
-                    != expected
+                    or (row["delivery_state"] != "sent" and not weekly_alternate)
+                    or MealEvent.model_validate(previous["event"]) != expected
                 ):
                     reason = "전날 22:00에 보낸 아침 제안이 없어요."
-                elif row["state"] == "skipped":
+                elif row["state"] == "skipped" and not weekly_alternate:
                     reason = "전날 아침 제안에서 건너뛰기를 골랐어요."
-                elif row["state"] not in ("offered", "accepted"):
+                elif row["state"] not in ("offered", "accepted", "skipped"):
                     reason = REMINDER_HELD
             if reason is not None:
                 self._log(
@@ -182,30 +185,29 @@ class Store:
                 return False
             assert row is not None
             proposal_id = row["id"]
-            if approved_plan is not None:
-                original = json.loads(row["payload"])
-                if any(
-                    original.get(field) != approved_plan.get(field)
-                    for field in ("menu", "steps", "ingredients", "breakfast_backup")
-                ):
-                    # The updated weekly plan already has approval. This record
-                    # is a reminder only and has no new proposal buttons.
+            if approved_plan is not None and any(
+                previous.get(field) != approved_plan.get(field)
+                for field in ("menu", "steps", "ingredients", "breakfast_backup")
+            ):
+                # The updated weekly plan already has approval. This record
+                # is a reminder only and has no new proposal buttons.
+                if not weekly_alternate:
                     db.execute(
                         "UPDATE proposals SET state = 'replaced' WHERE id = ?",
                         (proposal_id,),
                     )
-                    proposal_id = db.execute(
-                        """
-                        INSERT INTO proposals(slot, menu, payload, state) VALUES (?, ?, ?, 'accepted')
-                        RETURNING id
-                        """,
-                        (
-                            expected.key,
-                            approved_plan["menu"],
-                            json.dumps(approved_plan, ensure_ascii=False),
-                        ),
-                    ).fetchone()["id"]
-                    self._log(db, key, "weekly_reminder_updated", {})
+                proposal_id = db.execute(
+                    """
+                    INSERT INTO proposals(slot, menu, payload, state) VALUES (?, ?, ?, 'accepted')
+                    RETURNING id
+                    """,
+                    (
+                        expected.key,
+                        approved_plan["menu"],
+                        json.dumps(approved_plan, ensure_ascii=False),
+                    ),
+                ).fetchone()["id"]
+                self._log(db, key, "weekly_reminder_updated", {})
             self._queue(db, proposal_id, BREAKFAST_REMINDER)
             return True
 
@@ -219,10 +221,19 @@ class Store:
     def latest_proposal_state(self, slot: str) -> str | None:
         with self.transaction() as db:
             row = db.execute(
-                "SELECT state FROM proposals WHERE slot = ? ORDER BY id DESC LIMIT 1",
+                """
+                SELECT state, payload FROM proposals
+                WHERE slot = ? ORDER BY id DESC LIMIT 1
+                """,
                 (slot,),
             ).fetchone()
-        return row["state"] if row is not None else None
+        if row is None:
+            return None
+        if row["state"] == "skipped" and json.loads(row["payload"]).get(
+            "weekly_alternate"
+        ):
+            return "offered"
+        return row["state"]
 
     def previous(self, key: str) -> tuple[list[dict[str, str]], list[str], set[str]]:
         with self.transaction() as db:
@@ -560,7 +571,15 @@ class Store:
             return None
         return MealEvent.model_validate(json.loads(row["payload"])["event"])
 
-    def answer(self, proposal_id: int, message_id: int, action: Action) -> bool:
+    def answer(
+        self,
+        proposal_id: int,
+        message_id: int,
+        action: Action,
+        *,
+        approve_weekly_alternate: Callable[[sqlite3.Connection, dict[str, Any]], bool]
+        | None = None,
+    ) -> bool:
         with self.transaction(write=True) as db:
             row = self._open_action(db, proposal_id, message_id, action)
             if row is None:
@@ -579,6 +598,11 @@ class Store:
                     {"reason": "오늘은 안 해요", "proposal_id": proposal_id},
                 )
             elif action == "accept":
+                if payload.get("weekly_alternate") is not None and (
+                    approve_weekly_alternate is None
+                    or not approve_weekly_alternate(db, payload)
+                ):
+                    return False
                 asks = bool(payload["shopping_items"])
                 db.execute(
                     "UPDATE proposals SET state = 'accepted', shopping = ? WHERE id = ?",

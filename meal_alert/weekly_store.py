@@ -7,10 +7,17 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
-from .domain import KST, Need, normalized
+from .board_shopping import board_needs, shopping_name
+from .domain import KST, MealEvent, MealProposal, Need, normalized
 from .state import Store
 from .weekly_approval import CardKind, WeeklyKind, WeeklyTarget
-from .weekly_messages import format_week_plan, format_week_shopping
+from .weekly_changes import shopping_changes
+from .weekly_messages import (
+    date_heading,
+    format_week_plan,
+    format_week_shopping,
+    shopping_item_label,
+)
 from .weekly_plan import PlannedMeal, WeeklyPlan, weekly_needs
 
 if TYPE_CHECKING:
@@ -243,6 +250,225 @@ class WeeklyStore:
                 "SELECT meal FROM weekly_meal_slots WHERE slot = ?", (f"{day}:{meal}",)
             ).fetchone()
         return PlannedMeal.model_validate_json(row["meal"]) if row else None
+
+    @staticmethod
+    def _active_plan(db: sqlite3.Connection, slot: str) -> WeeklyPlan | None:
+        row = db.execute(
+            """
+            SELECT d.start FROM weekly_drafts d JOIN weekly_meal_slots s ON s.draft_id = d.id
+            WHERE s.slot = ? AND d.status = 'approved'
+            """,
+            (slot,),
+        ).fetchone()
+        if row is None:
+            return None
+        start = date.fromisoformat(row["start"])
+        return WeeklyPlan(
+            start=start,
+            meals=[
+                PlannedMeal.model_validate_json(item["meal"])
+                for item in db.execute(
+                    """
+                    SELECT meal FROM weekly_meal_slots
+                    WHERE day BETWEEN ? AND ? ORDER BY slot
+                    """,
+                    (start.isoformat(), (start + timedelta(days=6)).isoformat()),
+                )
+            ],
+        )
+
+    def alternate_context(self, event: MealEvent) -> tuple[int, WeeklyPlan] | None:
+        with self.store.transaction() as db:
+            db.execute("BEGIN")
+            revision = self._revision(db)
+            plan = self._active_plan(db, event.key)
+        return (revision, plan) if plan is not None else None
+
+    def approve_alternate(
+        self,
+        db: sqlite3.Connection,
+        payload: dict[str, Any],
+        *,
+        board_inventory: Sequence[str] = (),
+    ) -> bool:
+        revision = payload["weekly_alternate"]["revision"]
+        if revision != self._revision(db):
+            return False
+        event = MealEvent.model_validate(payload["event"])
+        current = self._active_plan(db, event.key)
+        if current is None:
+            return False
+        target = current.meal_for(event.meal_date, event.meal)
+        if target is None or target.proposal is None:
+            return False
+        proposal = MealProposal.model_validate(
+            {
+                name: payload[name]
+                for name in MealProposal.model_fields
+                if name in payload
+            }
+        )
+        if normalized(proposal.menu) in {
+            normalized(meal.menu) for meal in current.meals if meal.menu
+        }:
+            return False
+        replacement = PlannedMeal(
+            day=target.day, meal=target.meal, proposal=proposal, backup=target.backup
+        )
+        updated = WeeklyPlan(
+            start=current.start,
+            meals=[
+                replacement if meal.key == event.key else meal for meal in current.meals
+            ],
+        )
+        missing = {normalized(shopping_name(name)) for name in payload["missing"]}
+        uncertain = {normalized(shopping_name(name)) for name in payload["uncertain"]}
+        needs = {}
+        confirmations = {}
+        for ingredient in proposal.ingredients:
+            name = shopping_name(ingredient)
+            key = normalized(name)
+            if key in missing or key in uncertain:
+                (needs if key in missing else confirmations).setdefault(
+                    key,
+                    Need(
+                        name=name,
+                        needed_on=event.meal_date,
+                        quantity=replacement.ingredient_quantity(ingredient),
+                    ),
+                )
+        before = board_needs(current, [])
+        after = board_needs(updated, [])
+        affected = {
+            normalized(shopping_name(name))
+            for name in (*target.proposal.ingredients, *proposal.ingredients)
+        }
+        dates = [
+            change
+            for change in shopping_changes(before, after)
+            if normalized(change["item"]) in affected
+        ]
+        db.executemany(
+            """
+            UPDATE weekly_purchases SET needed_on = ?
+            WHERE item = ? AND needed_on = ?
+            """,
+            [
+                (change["after"], normalized(change["item"]), change["before"])
+                for change in dates
+                if change["before"] and change["after"]
+            ],
+        )
+        retained = {normalized(need.name) for need in after}
+        db.executemany(
+            "INSERT OR IGNORE INTO weekly_inventory(item, name, available_from) VALUES (?, ?, ?)",
+            [
+                (
+                    normalized(shopping_name(name)),
+                    shopping_name(name),
+                    event.meal_date.isoformat(),
+                )
+                for name in board_inventory
+            ],
+        )
+        stocked = {
+            row["item"] for row in db.execute("SELECT item FROM weekly_inventory")
+        }
+        deferred = [
+            name
+            for name in target.proposal.ingredients
+            if normalized(shopping_name(name)) in stocked - retained
+        ]
+        summary = {
+            "kind": "meal_alternate",
+            "reason": proposal.reason,
+            "changed_meals": [event.key],
+            "shopping_dates": dates,
+            "deferred_ingredients": deferred,
+        }
+        draft_id = db.execute(
+            """
+            INSERT INTO weekly_drafts(start, plan, needs, confirm_needs, base_revision, status, change_summary)
+            VALUES (?, ?, ?, ?, ?, 'approved', ?) RETURNING id
+            """,
+            (
+                current.start.isoformat(),
+                updated.model_dump_json(),
+                _encode_needs(list(needs.values())),
+                _encode_needs(list(confirmations.values())),
+                revision,
+                json.dumps(summary, ensure_ascii=False),
+            ),
+        ).fetchone()["id"]
+        db.execute(
+            "UPDATE weekly_meal_slots SET draft_id = ?, meal = ? WHERE slot = ?",
+            (draft_id, replacement.model_dump_json(), event.key),
+        )
+        self._refresh_prior_shopping(db, current.start, event.key, affected)
+        db.execute("UPDATE weekly_meta SET revision = revision + 1 WHERE id = 1")
+        if needs or confirmations:
+            label = "아침" if replacement.meal == "breakfast" else "저녁"
+            notice = [f"**{date_heading(event.meal_date)} [{label}] 장보기 변경**"]
+            if needs:
+                notice.append(
+                    "살 재료 · " + ", ".join(map(shopping_item_label, needs.values()))
+                )
+                notice.append(f"담으려면 `주간 장보기 승인 {draft_id}`을 보내 주세요.")
+            if confirmations:
+                notice.append(
+                    "집에 있나요? · "
+                    + ", ".join(need.name for need in confirmations.values())
+                )
+            self._outbox(db, f"shopping:{draft_id}", "\n".join(notice))
+        self.store._log(db, f"{current.start}:week", "weekly_change_approved", summary)
+        return True
+
+    def _refresh_prior_shopping(
+        self, db: sqlite3.Connection, start: date, slot: str, affected: set[str]
+    ) -> None:
+        # Earlier cards still own the pending purchases of their unchanged slots.
+        rows = db.execute(
+            """
+            SELECT s.draft_id, s.meal, d.needs, d.confirm_needs
+            FROM weekly_meal_slots s JOIN weekly_drafts d ON s.draft_id = d.id
+            WHERE d.start = ? AND d.shopping = 'pending' AND s.slot != ?
+            ORDER BY s.slot
+            """,
+            (start.isoformat(), slot),
+        ).fetchall()
+        sources: dict[int, list[sqlite3.Row]] = {}
+        for row in rows:
+            sources.setdefault(row["draft_id"], []).append(row)
+        for draft_id, slots in sources.items():
+            meals = (PlannedMeal.model_validate_json(row["meal"]) for row in slots)
+            earliest: dict[str, date] = {}
+            for meal in meals:
+                ingredients = meal.proposal.ingredients if meal.proposal else []
+                for name in (*ingredients, *meal.backup):
+                    earliest.setdefault(normalized(shopping_name(name)), meal.day)
+
+            def adjust(needs: list[Need], days: dict[str, date]) -> list[Need]:
+                result = []
+                for need in needs:
+                    key = normalized(shopping_name(need.name))
+                    if key not in affected:
+                        result.append(need)
+                    elif key in days:
+                        result.append(need.model_copy(update={"needed_on": days[key]}))
+                return result
+
+            row = slots[0]
+            needs = _decode_needs(row["needs"])
+            checks = _decode_needs(row["confirm_needs"])
+            after_needs, after_checks = (
+                adjust(needs, earliest),
+                adjust(checks, earliest),
+            )
+            if (needs, checks) != (after_needs, after_checks):
+                db.execute(
+                    "UPDATE weekly_drafts SET needs = ?, confirm_needs = ? WHERE id = ?",
+                    (_encode_needs(after_needs), _encode_needs(after_checks), draft_id),
+                )
 
     def plan_for(self, day: date) -> WeeklyPlan | None:
         with self.store.transaction() as db:
@@ -520,7 +746,26 @@ class WeeklyStore:
         count = db.execute(
             "SELECT count(*) FROM weekly_meal_slots WHERE draft_id = ?", (row["id"],)
         ).fetchone()[0]
-        return count == 14
+        if json.loads(row["change_summary"]).get("kind") == "meal_alternate":
+            return count == 1
+        if count in (0, 14):
+            return count == 14
+        conflicts = db.execute(
+            """
+            SELECT 1 FROM weekly_meal_slots s
+            JOIN weekly_drafts d ON d.id = s.draft_id
+            WHERE s.day BETWEEN ? AND ? AND s.draft_id != ?
+            AND (d.start != ? OR COALESCE(json_extract(d.change_summary, '$.kind'), '') != 'meal_alternate')
+            LIMIT 1
+            """,
+            (
+                row["start"],
+                (date.fromisoformat(row["start"]) + timedelta(days=6)).isoformat(),
+                row["id"],
+                row["start"],
+            ),
+        ).fetchone()
+        return conflicts is None
 
     def approval_candidates(self, kind: WeeklyKind, today: date) -> list[int]:
         with self.store.transaction() as db:
@@ -565,6 +810,7 @@ class WeeklyStore:
         self, draft_id: int, today: date
     ) -> tuple[int, WeeklyPlan, list[Need], list[Need]] | None:
         with self.store.transaction() as db:
+            db.execute("BEGIN")
             row = db.execute(
                 "SELECT * FROM weekly_drafts WHERE id = ?", (draft_id,)
             ).fetchone()
@@ -574,9 +820,18 @@ class WeeklyStore:
                 or not self._eligible(db, row, "shopping")
             ):
                 return None
+            active = db.execute(
+                "SELECT slot FROM weekly_meal_slots WHERE draft_id = ? LIMIT 1",
+                (draft_id,),
+            ).fetchone()
+            if (
+                active is None
+                or (plan := self._active_plan(db, active["slot"])) is None
+            ):
+                return None
             return (
                 self._revision(db),
-                WeeklyPlan.model_validate_json(row["plan"]),
+                plan,
                 _decode_needs(row["needs"]),
                 _decode_needs(row["confirm_needs"]),
             )

@@ -139,6 +139,7 @@ def decide(
     remembered: list[str] | None = None,
     correction: MealCorrection | None = None,
     away_dishes: list[str] | None = None,
+    approved_stock: list[str] | None = None,
 ) -> MealProposal:
     has_read = False
 
@@ -151,6 +152,8 @@ def decide(
             "recent_feedback": history,
             "excluded_menus": excluded,
         }
+        if approved_stock is not None:
+            evidence["approved_inventory"] = approved_stock
         if away_dishes:
             evidence["outside_meals"] = away_dishes
         if correction is not None:
@@ -209,6 +212,11 @@ def decide(
         request_text += " 이 아침은 식사 날짜의 서울 시간 07:30 무렵에 먹어요."
     if quick_breakfast:
         request_text += f" 재료 손질부터 완성까지 {BREAKFAST_MAX_MINUTES}분 이내인 메뉴만 제안해 줘."
+    if approved_stock is not None:
+        request_text += (
+            " 승인 주간 계획에서 이 끼니 하나만 바꿔 줘."
+            " excluded_menus의 메뉴는 모두 빼고, approved_inventory도 확인된 재료로 봐 줘."
+        )
     with agent_tracing():
         state = agent.invoke(
             {

@@ -386,6 +386,7 @@ class NotionBoard:
         *,
         previous: WeeklyPlan | None = None,
         shopping: Mapping[str, str] | None = None,
+        alternates: frozenset[str] = frozenset(),
     ) -> None:
         # Validate the whole batch before the first write. Fetch remote rows again on
         # every invocation so a successful create followed by a timeout is not repeated.
@@ -427,7 +428,7 @@ class NotionBoard:
                     baseline is not None
                     and baseline != meal
                     and row.status != "외식"
-                    and not row.shopping
+                    and (not row.shopping or meal.key in alternates)
                 ):
                     before = self._publish_meal(baseline)
                     status_matches = row.status == before.status or (
@@ -446,6 +447,8 @@ class NotionBoard:
                             properties.update(
                                 updated.properties(columns, meal=meal.meal)
                             )
+                            if row.shopping and meal.key in alternates:
+                                properties["장보기"] = {"checkbox": False}
                 if properties:
                     self._request(
                         "PATCH",

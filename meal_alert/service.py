@@ -1,5 +1,7 @@
+import json
 import logging
 import re
+import sqlite3
 from collections.abc import Callable, Iterable
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -18,7 +20,6 @@ from .domain import (
     MealEvent,
     MealProposal,
     Need,
-    Pantry,
     breakfast_reminder_at,
     normalized,
 )
@@ -54,16 +55,26 @@ def build_payload(
     event: MealEvent,
     household: Household,
     suppressed: set[str],
+    *,
+    approved_stock: Iterable[str] = (),
 ) -> dict[str, Any]:
-    pantry = {
-        normalized(name)
-        for name in household.pantry.confirmed + household.pantry.freezer
-    }
-    uncertain = {normalized(name) for name in household.pantry.uncertain}
+    stock = weekly_pantry(
+        household.pantry,
+        today=event.scheduled_at.date(),
+        confirmed_inventory=approved_stock,
+    )
+    pantry = {normalized(name) for name in stock.available}
+    uncertain = {normalized(name) for name in stock.uncertain}
     ingredients = proposal.ingredients
-    available = [item for item in ingredients if normalized(item) in pantry]
-    missing = [item for item in ingredients if normalized(item) not in pantry]
-    verified_missing = [item for item in missing if normalized(item) not in uncertain]
+    available = [
+        item for item in ingredients if normalized(shopping_name(item)) in pantry
+    ]
+    missing = [
+        item for item in ingredients if normalized(shopping_name(item)) not in pantry
+    ]
+    verified_missing = [
+        item for item in missing if normalized(shopping_name(item)) not in uncertain
+    ]
     needs = sorted(
         [Need(name=item, needed_on=event.meal_date) for item in verified_missing]
         + [
@@ -72,7 +83,7 @@ def build_payload(
             if event.scheduled_at.date()
             <= item.needed_on
             <= event.scheduled_at.date() + timedelta(days=3)
-            and normalized(item.name) not in pantry | uncertain
+            and normalized(shopping_name(item.name)) not in pantry | uncertain
         ],
         key=lambda item: item.needed_on,
     )
@@ -87,7 +98,9 @@ def build_payload(
         "event": event.model_dump(mode="json"),
         "available": available,
         "missing": verified_missing,
-        "uncertain": [item for item in missing if normalized(item) in uncertain],
+        "uncertain": [
+            item for item in missing if normalized(shopping_name(item)) in uncertain
+        ],
         "shopping_items": list(shopping.values())[:12],
     }
 
@@ -226,26 +239,14 @@ class MealService:
                     event.key, "held", source="skip_meals", reason="이미 정한 끼니에요."
                 )
                 return False
+            household.pantry = self.store.household_updates().pantry(household.pantry)
+            household.upcoming_needs = []
             approved = self.weekly.approved_inventory(event.meal_date)
             if self.board:
-                checked = {
-                    normalized(item) for item in self.board.inventory(event.meal_date)
-                }
-                approved.extend(
-                    item
-                    for item in planned.proposal.ingredients
-                    if normalized(shopping_name(item)) in checked
-                )
-            household = household.model_copy(
-                update={
-                    "pantry": Pantry(
-                        confirmed=approved,
-                        uncertain=household.pantry.uncertain,
-                    ),
-                    "upcoming_needs": [],
-                }
+                approved.extend(self.board.inventory(event.meal_date))
+            payload = build_payload(
+                planned.proposal, event, household, set(), approved_stock=approved
             )
-            payload = build_payload(planned.proposal, event, household, set())
             # Weekly approval, not the meal card, controls the shopping list.
             payload["shopping_items"] = []
             if planned.backup:
@@ -964,15 +965,39 @@ class MealService:
             )
             return False
         if action != "alternate":
-            return self.store.answer(proposal_id, message_id, action)
-        if self.weekly.meal_for(event.meal_date, event.meal) is not None:
-            raise ProposalUnavailable("바꿀 날짜와 끼니, 메뉴를 글로 알려 주세요.")
+            return self.store.answer(
+                proposal_id,
+                message_id,
+                action,
+                approve_weekly_alternate=self._approve_weekly_alternate,
+            )
         self.store.log(event.key, "alternate_requested", proposal_id=proposal_id)
         if not self._prepare(event, replacing=proposal_id, message_id=message_id):
             raise ProposalUnavailable(
                 "다른 메뉴를 준비하지 못했어요. 잠시 뒤 다시 눌러 주세요."
             )
         return True
+
+    def _approve_weekly_alternate(
+        self, db: sqlite3.Connection, payload: dict[str, Any]
+    ) -> bool:
+        event = MealEvent.model_validate(payload["event"])
+        if self.board and self.board.hold_reason(event):
+            return False
+        if self.store.household_updates().hold_reason(event):
+            return False
+        inventory = (
+            db.execute(
+                "SELECT purchased FROM board_snapshot WHERE slot = ?", (event.key,)
+            ).fetchone()
+            if self.board
+            else None
+        )
+        return self.weekly.approve_alternate(
+            db,
+            payload,
+            board_inventory=json.loads(inventory["purchased"]) if inventory else (),
+        )
 
     def handle_text(
         self,
@@ -1031,6 +1056,13 @@ class MealService:
         propagate_model_failure: bool = False,
     ) -> bool:
         try:
+            weekly = (
+                self.weekly.alternate_context(event)
+                if replacing is not None and correction is None
+                else None
+            )
+            if weekly is not None and self.board and self.board.hold_reason(event):
+                return False
             updates = self.store.household_updates()
             if hold := updates.hold_reason(event):
                 source, reason = hold
@@ -1069,6 +1101,23 @@ class MealService:
                 if item["state"] in ("replaced", "skipped")
             ]
 
+            approved_stock: list[str] = []
+            if weekly is not None:
+                revision, plan = weekly
+                target = plan.meal_for(event.meal_date, event.meal)
+                if target is None or target.proposal is None:
+                    return False
+                excluded = list(
+                    dict.fromkeys(
+                        [*excluded, *(meal.menu for meal in plan.meals if meal.menu)]
+                    )
+                )
+                approved_stock = self.weekly.approved_inventory(event.meal_date)
+                if self.board:
+                    approved_stock.extend(self.board.inventory(event.meal_date))
+                    remembered.extend(self.board.feedback(plan.start))
+                household.upcoming_needs = []
+
             def record_read(evidence: dict[str, Any]) -> None:
                 self.store.log(
                     event.key, "tool_called", tool="read_household", result=evidence
@@ -1088,8 +1137,17 @@ class MealService:
                 remembered=remembered,
                 correction=correction,
                 away_dishes=away_dishes,
+                approved_stock=approved_stock if weekly is not None else None,
             )
-            payload = build_payload(proposal, event, household, suppressed)
+            payload = build_payload(
+                proposal, event, household, suppressed, approved_stock=approved_stock
+            )
+            if weekly is not None:
+                payload["weekly_alternate"] = {"revision": revision}
+                if target.backup:
+                    payload["breakfast_backup"] = target.backup
+                # The weekly approval path creates a separate, slot-specific shopping notice.
+                payload["shopping_items"] = []
             if correction is not None:
                 candidate = preference_candidate(proposal, correction)
                 known = {
