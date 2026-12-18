@@ -1,7 +1,8 @@
 import unittest
 from datetime import date
 
-from meal_alert.domain import Household, Need, Pantry
+from meal_alert.domain import Household, MealEvent, MealProposal, Need, Pantry
+from meal_alert.service import build_payload, format_proposal
 from meal_alert.weekly_pantry import weekly_pantry
 
 TODAY = date(2026, 12, 17)
@@ -72,3 +73,25 @@ class WeeklyPantryTests(unittest.TestCase):
         empty = Pantry(staples=[])
         self.assertEqual(empty.model_dump()["staples"], [])
         self.assertEqual(weekly_pantry(empty, today=TODAY).available, [])
+
+    def test_meal_card_treats_default_seasonings_as_stock(self):
+        event = MealEvent.breakfast_for(TODAY)
+        staple_names = ["간장", "설탕", "참기름", "소금", "식용유", "쌀", "밥"]
+        proposal = MealProposal(
+            menu="두부 덮밥",
+            reason="아침으로 바로 만들 수 있어요.",
+            minutes=8,
+            steps=["두부와 밥을 데워요."],
+            ingredients=[*staple_names, "두부"],
+        )
+        household = Household(
+            preferences=[],
+            upcoming_needs=candidates("식용유"),
+        )
+
+        payload = build_payload(proposal, event, household, set())
+
+        self.assertEqual(payload["available"], staple_names)
+        self.assertEqual(payload["missing"], ["두부"])
+        self.assertEqual([item["name"] for item in payload["shopping_items"]], ["두부"])
+        self.assertIn("**살 재료** 두부", format_proposal(payload))
