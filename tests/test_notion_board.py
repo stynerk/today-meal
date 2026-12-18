@@ -181,6 +181,44 @@ class NotionBoardTests(unittest.TestCase):
         self.assertEqual(updated["레시피"], {"url": recipe_url("유부초밥")})
         self.assertEqual(updated["살 재료"], {"rich_text": []})
 
+    def test_alternate_updates_target_even_after_previous_shopping_was_checked(self):
+        self.transport.schema = {"살 재료": {"type": "rich_text"}}
+        original = week()
+        self.board.sync_plan(original, shopping={SLOT: "두부 1모"})
+        row = self.transport.rows[1]
+        row["properties"]["장보기"] = {"checkbox": True}
+        self.transport.writes.clear()
+        target = original.meal_for(START, "dinner")
+        assert target is not None and target.proposal is not None
+        changed = modify(
+            original,
+            SLOT,
+            proposal=target.proposal.model_copy(update={"menu": "달걀 수프"}),
+        )
+        self.board.sync_plan(
+            changed,
+            previous=original,
+            shopping={SLOT: "달걀 두 알"},
+            alternates=frozenset({SLOT}),
+        )
+        self.assertEqual(len(self.transport.writes), 1)
+        method, path, body = self.transport.writes[0]
+        self.assertEqual((method, path), ("PATCH", f"/pages/{row['id']}"))
+        self.assertEqual(
+            plain_text(body["properties"]["메뉴"]["title"]), "[저녁] 달걀 수프"
+        )
+        self.assertEqual(
+            body["properties"]["살 재료"], {"rich_text": rich_text("달걀 두 알")}
+        )
+        self.assertEqual(body["properties"]["장보기"], {"checkbox": False})
+        self.board.sync_plan(
+            changed,
+            previous=original,
+            shopping={SLOT: "달걀 두 알"},
+            alternates=frozenset({SLOT}),
+        )
+        self.assertEqual(len(self.transport.writes), 1)
+
     def test_missing_wrong_type_or_unavailable_schema_keeps_core_writes(self):
         self.transport.schema = {"레시피": {"type": "rich_text"}}
         self.board.sync_plan(week())

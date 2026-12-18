@@ -66,6 +66,7 @@ class BoardClient(Protocol):
         *,
         previous: WeeklyPlan | None = None,
         shopping: Mapping[str, str] | None = None,
+        alternates: frozenset[str] = frozenset(),
     ) -> None: ...
 
 
@@ -143,14 +144,17 @@ class BoardService:
                 for row in db.execute("SELECT display_name FROM weekly_purchases")
             }
             draft_needs: dict[int, list[Need]] = {}
+            alternate_drafts: set[int] = set()
             for row in db.execute(
                 """
-                SELECT DISTINCT d.id, d.needs FROM weekly_drafts d
+                SELECT DISTINCT d.id, d.needs, d.change_summary FROM weekly_drafts d
                 JOIN weekly_meal_slots s ON s.draft_id = d.id
                 WHERE s.day >= ? AND d.confirm_needs IS NOT NULL
                 """,
                 ((today - timedelta(days=6)).isoformat(),),
             ):
+                if json.loads(row["change_summary"]).get("kind") == "meal_alternate":
+                    alternate_drafts.add(row["id"])
                 candidates = (
                     Need.model_validate(item) for item in json.loads(row["needs"])
                 )
@@ -193,11 +197,20 @@ class BoardService:
                 for meal in meals
                 if source_drafts[meal.key] in draft_needs
             }
+            previous = WeeklyPlan.model_validate_json(old) if old else None
+            alternates = frozenset(
+                meal.key
+                for meal in meals
+                if source_drafts[meal.key] in alternate_drafts
+                and previous is not None
+                and previous.meal_for(meal.day, meal.meal) != meal
+            )
             old_shopping = json.loads(last_shopping)
             shopping = {
                 meal.key: (
                     [item.name for item in grouped.get(meal.key, ())]
-                    if meal.key in shopping_text and meal.key not in checked_slots
+                    if meal.key in shopping_text
+                    and (meal.key not in checked_slots or meal.key in alternates)
                     else old_shopping.get(meal.key, [])
                 )
                 for meal in meals
@@ -226,8 +239,15 @@ class BoardService:
             )
             if same_projection and not needs_backfill:
                 continue
-            previous = WeeklyPlan.model_validate_json(old) if old else None
-            self.client.sync_plan(plan, previous=previous, shopping=shopping_text)
+            if alternates:
+                self.client.sync_plan(
+                    plan,
+                    previous=previous,
+                    shopping=shopping_text,
+                    alternates=alternates,
+                )
+            else:
+                self.client.sync_plan(plan, previous=previous, shopping=shopping_text)
             if same_projection:
                 continue
             with self.store.transaction(write=True) as db:

@@ -29,9 +29,23 @@ class ReplayBoard:
         *,
         previous: WeeklyPlan | None = None,
         shopping: Mapping[str, str] | None = None,
+        alternates: frozenset[str] = frozenset(),
     ) -> None:
         for meal in plan.meals:
             proposal = meal.proposal
+            existing = self.rows.get(meal.key)
+            if existing is not None and meal.key in alternates:
+                self.rows[meal.key] = replace(
+                    existing,
+                    menu=meal.menu or "외식",
+                    status="변경",
+                    minutes=proposal.minutes if proposal else None,
+                    steps="\n".join(proposal.steps) if proposal else "",
+                    recipe_link=recipe_url(meal.menu) if meal.menu else None,
+                    shopping=False,
+                    shopping_items=(shopping or {}).get(meal.key, ""),
+                )
+                continue
             self.rows.setdefault(
                 meal.key,
                 BoardRow(
