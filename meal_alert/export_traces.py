@@ -7,6 +7,7 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import Any
 
 from .domain import MealEvent
+from .langsmith_replay import share_submission_replays, validate_opt_in
 from .replay import CORRECTION_SAMPLE, SAMPLE, run_replay
 from .replay_household import TEXT_SILENCE, run_household_replay
 from .replay_weekly_traces import (
@@ -370,7 +371,10 @@ async def build_report(case: Case | WeeklyCase, directory: Path) -> dict[str, An
     }
 
 
-async def export_traces(output_dir: Path) -> None:
+async def export_traces(
+    output_dir: Path, *, langsmith: bool = False
+) -> list[tuple[str, str]]:
+    key = validate_opt_in() if langsmith else None
     if output_dir.is_symlink():
         raise ExportError("출력 폴더는 심볼릭 링크를 사용할 수 없습니다.")
     reports = []
@@ -409,3 +413,7 @@ async def export_traces(output_dir: Path) -> None:
                 temporary.replace(path)
             finally:
                 temporary.unlink(missing_ok=True)
+
+    if key is not None:
+        return share_submission_replays([report for _, report in reports], key)
+    return []
