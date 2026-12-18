@@ -11,6 +11,7 @@ from typing import Any
 
 import discord
 from langchain.chat_models import init_chat_model
+from langsmith import tracing_context
 
 from .decision import DecisionError
 from .discord_bot import MealBot
@@ -19,6 +20,7 @@ from .export_traces import CASES, DEFAULT_OUTPUT, ExportError, export_traces
 from .kakao_login import KakaoLoginError, kakao_login
 from .kakao_notices import KakaoNotices, validate_board_url
 from .kakao_self import KakaoError, KakaoSelf, read_values
+from .langsmith_replay import LangSmithReplayError
 from .model_setup import adapt_model
 from .notion_board import NotionBoard, NotionBoardError
 from .replay import (
@@ -410,6 +412,11 @@ def parse_args() -> argparse.Namespace:
         "export-traces", help=f"제출용 가상 재생 기록 {len(CASES)}개 내보내기"
     )
     export.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
+    export.add_argument(
+        "--langsmith",
+        action="store_true",
+        help="가상 재생 5건을 LangSmith에 보내고 공개 공유 링크 출력",
+    )
     weekly = commands.add_parser(
         "weekly-plan", help="7일치 아침·저녁 계획 초안을 바로 생성"
     )
@@ -467,15 +474,24 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> int:
-    args = parse_args()
+    # Keep environment-enabled tracing out of every implicit CLI path.
+    with tracing_context(enabled=False):
+        return run_command(parse_args())
+
+
+def run_command(args: argparse.Namespace) -> int:
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
     configure_private_permissions()
     try:
         if args.command == "export-traces":
-            asyncio.run(export_traces(args.output_dir))
+            links = asyncio.run(
+                export_traces(args.output_dir, langsmith=args.langsmith)
+            )
             print(
                 f"제출용 가상 재생 기록 {len(CASES)}개를 Markdown과 JSON으로 내보냈습니다."
             )
+            for case, public_url in links:
+                print(f"{case} {public_url}")
             return 0
         if args.command == "kakao-login":
             return run_kakao_login(args.test_send)
@@ -588,7 +604,7 @@ def main() -> int:
         bot.kakao_warning = kakao_warning
         bot.run(token, log_handler=None)
         return 0
-    except ExportError as exc:
+    except (ExportError, LangSmithReplayError) as exc:
         print(f"내보내기 실패: {exc}")
         return 1
     except discord.PrivilegedIntentsRequired:

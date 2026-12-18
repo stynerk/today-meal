@@ -69,6 +69,18 @@ flowchart TD
 
 개별 끼니 체험에서 장보기를 명시적으로 거절하면 구매 목록이 비어 있습니다. [장보기 거절 Markdown](docs/reference/replay-traces/03-shopping-declined.md) · [JSON](docs/reference/replay-traces/03-shopping-declined.json)
 
+### LangSmith 제출용 실행
+
+맥미니의 비공개 `secrets.env`에 `LANGSMITH_API_KEY`를 설정합니다. 기존 LangSmith 프로젝트를 지정하려면 같은 파일에 `LANGSMITH_PROJECT`를 두고, 생략하면 `default` 프로젝트를 사용합니다. 저장소 루트에서 다음 한 줄을 실행합니다.
+
+```sh
+(set +x; set -a; . "$HOME/work/langchain-private/meal-alert/secrets.env" && set +a && unset MEAL_DATA_DIR && trace_dir="$(mktemp -d)" && .venv/bin/python -m meal_alert export-traces --langsmith --output-dir "$trace_dir")
+```
+
+- 주간 계획 승인·실행, 담당 끼니의 침묵, 외식에 따른 보류, 장보기 승인 거절, 수정 후 승인에 해당하는 가상 재생 5건을 전송합니다. 각 실행 이름과 로그인 없이 열 수 있는 공개 링크를 출력합니다.
+- 먼저 로컬 기록을 작성합니다. 선택한 가상 사례의 Deep Agents를 다시 실행하는 동안만 그래프를 추적하고, 각 사례의 루트를 공유합니다. 그래프에서 모의 모델·읽기 도구·미들웨어 단계와 읽기 결과를, 루트에서 최종 조치나 보류 사유를 확인할 수 있습니다. 링크를 아는 사람이라면 기록을 볼 수 있습니다.
+- 기본 내보내기와 운영에서는 전송이 꺼져 있습니다. `MEAL_DATA_DIR`이 설정된 상태에서는 공유 옵션이 거부됩니다. 공유가 실패하면 생성한 로컬 기록을 사용합니다.
+
 ## 4. 기존 자산과 새로 만든 범위
 
 - **기존 자산** — LangChain Deep Agents와 LangChain의 구조화 응답, Pydantic 검증, Discord API와 `discord.py`, OpenAI 모델 연결 라이브러리, Python과 SQLite를 사용했습니다. 홈페이지는 Python 표준 라이브러리와 HTML·CSS·JavaScript로 동작합니다.
