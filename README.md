@@ -208,6 +208,10 @@ board_replay_dir="$(mktemp -d)"
 
 운영 호스트에는 내부 연결의 토큰을 `NOTION_TOKEN`, `주간 계획`의 데이터 소스 ID를 `NOTION_DATA_SOURCE_ID`로 설정합니다. 댓글을 반영할 가족 계정 ID는 `NOTION_BOARD_MEMBER_IDS`에 쉼표로 구분해 설정합니다. 값은 호스트의 비공개 환경 파일에 둡니다. [노션 데이터 소스 ID 확인 방법](https://developers.notion.com/guides/get-started/upgrade-guide-2025-09-03)
 
+### 모바일 보기 전용 보드
+
+오늘과 내일 끼니를 휴대폰에서 확인합니다. 접근 제한과 Vercel 배포는 별도 프로젝트에서 설정합니다. [모바일 보드 배포 안내](mobile-board/README.md)
+
 ## 11. 카카오톡 알림
 
 - 주간 계획 승인 시 끼니별 메뉴, 승인 날짜까지 필요한 장보기 후보, 노션 보드 버튼을 보냅니다. 22:00에는 다음 날 아침을, 07:30과 17:30에는 당일 아침과 저녁을 보냅니다. 글 형식의 끼니 알림에는 조리 시간과 순서가 포함됩니다. 기본 텍스트 템플릿의 200자 한도에 맞춰 긴 내용은 여러 메시지로 나뉩니다. [카카오 메시지 템플릿](https://developers.kakao.com/docs/ko/message-template/default#text)
