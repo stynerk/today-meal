@@ -16,11 +16,22 @@ from langsmith import tracing_context
 from .decision import DecisionError
 from .discord_bot import MealBot
 from .domain import KST, Household, MealEvent, breakfast_reminder_at
-from .export_traces import CASES, DEFAULT_OUTPUT, ExportError, export_traces
+from .export_traces import (
+    CASES,
+    DEFAULT_OUTPUT,
+    ExportError,
+    export_live_model_traces,
+    export_traces,
+)
 from .kakao_login import KakaoLoginError, kakao_login
 from .kakao_notices import KakaoNotices, validate_board_url
 from .kakao_self import KakaoError, KakaoSelf, read_values
-from .langsmith_replay import LangSmithReplayError
+from .langsmith_replay import (
+    LIVE_MODEL_CASES,
+    LIVE_MODEL_SUFFIX,
+    LangSmithReplayError,
+    validate_opt_in,
+)
 from .model_setup import adapt_model
 from .notion_board import NotionBoard, NotionBoardError
 from .replay import (
@@ -379,6 +390,59 @@ def run_weekly_plan(args: argparse.Namespace, data_dir: Path) -> int:
     return 0
 
 
+def check_claude_response(response: Any) -> None:
+    if not response.is_success:
+        # Provider error bodies can enter the graph's model error spans.
+        raise RuntimeError("Claude API 요청에 실패했습니다.")
+
+
+def run_live_model_export(case: str | None) -> int:
+    key = validate_opt_in()
+    name = configured_model()
+    if not name.startswith("anthropic:"):
+        raise ConfigurationError(
+            "실제 제출 재생에는 MEAL_MODEL을 anthropic:으로 설정하세요."
+        )
+    try:
+        from anthropic import DefaultHttpxClient
+    except ImportError:
+        raise ConfigurationError("맥미니의 Claude SDK 설치를 확인하세요.") from None
+    cases = (case,) if case else LIVE_MODEL_CASES
+    with DefaultHttpxClient(
+        timeout=120,
+        follow_redirects=False,
+        event_hooks={"response": [check_claude_response]},
+    ) as transport:
+        model = adapt_model(
+            name,
+            init_chat_model(
+                name,
+                timeout=120,
+                max_retries=0,
+                max_tokens=8192,
+                base_url="https://api.anthropic.com",
+                http_client=transport,
+            ),
+        )
+        links = dict(asyncio.run(export_live_model_traces(model, key, cases)))
+
+    for slug in cases:
+        root_name = slug + LIVE_MODEL_SUFFIX
+        if public_url := links.get(root_name):
+            decision = (
+                "주간 계획 승인"
+                if slug == LIVE_MODEL_CASES[0]
+                else "외식 재배치·알림 보류"
+            )
+            print(
+                f"{slug} 검증 통과 · 14끼니 · 평일 아침 10분 · 늦잠 세트 · 읽기 도구 · {decision}"
+            )
+            print(f"{root_name} {public_url}")
+        else:
+            print(f"{slug} 실제 모델 또는 앱 검증 실패 · 공개 링크 없음")
+    return int(len(links) != len(cases))
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="가족 식단 알리미")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -411,11 +475,24 @@ def parse_args() -> argparse.Namespace:
     export = commands.add_parser(
         "export-traces", help=f"제출용 가상 재생 기록 {len(CASES)}개 내보내기"
     )
-    export.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
+    export.add_argument(
+        "--output-dir",
+        type=Path,
+        default=DEFAULT_OUTPUT,
+        help="결정적 로컬 재생 기록 폴더",
+    )
     export.add_argument(
         "--langsmith",
         action="store_true",
         help="가상 재생 5건을 LangSmith에 보내고 공개 공유 링크 출력",
+    )
+    export.add_argument(
+        "--live-model",
+        action="store_true",
+        help="가상 가족의 08·10 사례를 실제 Claude로 실행",
+    )
+    export.add_argument(
+        "--live-case", choices=LIVE_MODEL_CASES, help="실제 Claude로 한 사례만 실행"
     )
     weekly = commands.add_parser(
         "weekly-plan", help="7일치 아침·저녁 계획 초안을 바로 생성"
@@ -484,6 +561,14 @@ def run_command(args: argparse.Namespace) -> int:
     configure_private_permissions()
     try:
         if args.command == "export-traces":
+            if args.live_model:
+                if not args.langsmith:
+                    raise ConfigurationError(
+                        "--live-model에는 --langsmith가 필요합니다."
+                    )
+                return run_live_model_export(args.live_case)
+            if args.live_case is not None:
+                raise ConfigurationError("--live-case에는 --live-model이 필요합니다.")
             links = asyncio.run(
                 export_traces(args.output_dir, langsmith=args.langsmith)
             )

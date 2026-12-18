@@ -81,6 +81,16 @@ flowchart TD
 - 먼저 로컬 기록을 작성합니다. 선택한 가상 사례의 Deep Agents를 다시 실행하는 동안만 그래프를 추적하고, 각 사례의 루트를 공유합니다. 그래프에서 모의 모델·읽기 도구·미들웨어 단계와 읽기 결과를, 루트에서 최종 조치나 보류 사유를 확인할 수 있습니다. 링크를 아는 사람이라면 기록을 볼 수 있습니다.
 - 기본 내보내기와 운영에서는 전송이 꺼져 있습니다. `MEAL_DATA_DIR`이 설정된 상태에서는 공유 옵션이 거부됩니다. 공유가 실패하면 생성한 로컬 기록을 사용합니다.
 
+### 실제 Claude로 가상 가족 재생
+
+맥미니에 설정된 Claude 및 LangSmith 키를 사용합니다. 아래 명령은 가상 가족과 새 임시 DB로 08 주간 계획 승인과 10 외식 재배치를 실행합니다. 운영 데이터가 연결된 상태에서는 실행이 거부됩니다.
+
+```sh
+(set +x; set -a; . "$HOME/work/langchain-private/meal-alert/secrets.env" && set +a && unset MEAL_DATA_DIR && .venv/bin/python -m meal_alert export-traces --langsmith --live-model)
+```
+
+14끼니, 평일 아침 10분, 늦잠 세트, 읽기 도구 호출과 사례별 결정을 확인합니다. 통과한 사례만 `(실제 모델)` 표시가 붙은 LangSmith 공개 링크를 출력합니다. 실제 결과는 저장소의 결정적 재생 기록과 분리됩니다. 08만 먼저 실행하려면 같은 명령의 `--live-model` 뒤에 `--live-case 08-weekly-approved`를 붙입니다.
+
 ## 4. 기존 자산과 새로 만든 범위
 
 - **기존 자산** — LangChain Deep Agents와 LangChain의 구조화 응답, Pydantic 검증, Discord API와 `discord.py`, OpenAI 모델 연결 라이브러리, Python과 SQLite를 사용했습니다. 홈페이지는 Python 표준 라이브러리와 HTML·CSS·JavaScript로 동작합니다.

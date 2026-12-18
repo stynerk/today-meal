@@ -9,11 +9,12 @@ from typing import Any, cast
 from unittest.mock import patch
 
 import discord
+from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from pydantic import Field
 
-from .decision import ReplayModel
+from .decision import BREAKFAST_MAX_MINUTES, ReplayModel
 from .delivery import dispatch_pending
 from .discord_bot import MealBot, WeeklyButton, WeeklyEditModal
 from .domain import KST, MealEvent
@@ -270,7 +271,11 @@ def verify_decision(store: Store, action: str, event_key: str | None = None) -> 
 
 
 async def run_weekly_trace(
-    case: WeeklyCase, store: Store, household: Path
+    case: WeeklyCase,
+    store: Store,
+    household: Path,
+    *,
+    live_model: BaseChatModel | None = None,
 ) -> dict[str, Any]:
     board = ReplayBoard()
     generated = []
@@ -278,6 +283,8 @@ async def run_weekly_trace(
     def model(event: MealEvent, alternate: bool):
         week = event.meal_date
         generated.append(week)
+        if live_model is not None:
+            return live_model
         return FeedbackReplayModel() if week == NEXT_WEEK else replay_weekly_model(week)
 
     service = MealService(
@@ -286,27 +293,53 @@ async def run_weekly_trace(
     channel = ReplayChannel()
     bot = ReplayBot(service, channel)
     fixed = {FIXED_SLOT: FIXED_MENU} if case.slug == "08-weekly-approved" else None
-    draft_id, initial = service.create_weekly_draft(START, fixed)
-    await bot.send_weekly_notices(cast(discord.TextChannel, channel))
+    try:
+        draft_id, initial = service.create_weekly_draft(START, fixed)
+        await bot.send_weekly_notices(cast(discord.TextChannel, channel))
 
-    with patch("meal_alert.discord_bot.datetime", wraps=datetime) as clock:
-        clock.now.return_value = APPROVAL_TIME
-        try:
+        with patch("meal_alert.discord_bot.datetime", wraps=datetime) as clock:
+            clock.now.return_value = APPROVAL_TIME
             evidence = await replay_decision(
                 case, bot, board, initial, draft_id, generated
             )
-        finally:
-            await bot.close()
+    finally:
+        await bot.close()
 
     return {
         "source": "synthetic-replay",
         "discord": "simulated",
         "notion": "simulated",
-        "model": "synthetic-response",
+        "model": "live-response" if live_model is not None else "synthetic-response",
+        **(
+            {"validation": live_week_validation(initial, store)}
+            if live_model is not None
+            else {}
+        ),
         "weekly_plans_generated": len(generated),
         "evidence": evidence,
         "shopping_list": store.shopping(),
     }
+
+
+def live_week_validation(plan: WeeklyPlan, store: Store) -> dict[str, bool]:
+    checks = {
+        "fourteen_meals": len(plan.meals) == 14,
+        "weekday_breakfast_ten_minutes": all(
+            meal.proposal is None or meal.proposal.minutes <= BREAKFAST_MAX_MINUTES
+            for meal in plan.meals
+            if meal.meal == "breakfast" and meal.day.weekday() < 5
+        ),
+        "all_breakfast_backups": all(
+            meal.backup for meal in plan.meals if meal.meal == "breakfast"
+        ),
+        "read_week_context": any(
+            row["action"] == "tool_called"
+            and row["details"].get("tool") == "read_week_context"
+            for row in store.audit()
+        ),
+    }
+    require(all(checks.values()), "실제 모델의 주간 계획 검증 실패")
+    return checks
 
 
 async def approve(
