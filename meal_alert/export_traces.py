@@ -6,8 +6,11 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import Any
 
+from langchain_core.language_models import BaseChatModel
+
 from .domain import MealEvent
 from .langsmith_replay import (
+    LIVE_MODEL_CASES,
     SUBMISSION_CASES,
     share_submission_replays,
     validate_opt_in,
@@ -323,7 +326,9 @@ def render_markdown(case: Case, report: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-async def build_report(case: Case | WeeklyCase, directory: Path) -> dict[str, Any]:
+async def build_report(
+    case: Case | WeeklyCase, directory: Path, *, live_model: BaseChatModel | None = None
+) -> dict[str, Any]:
     if isinstance(case, WeeklyCase):
         household = directory / "synthetic-household.json"
         household.write_text(
@@ -331,7 +336,9 @@ async def build_report(case: Case | WeeklyCase, directory: Path) -> dict[str, An
         )
         store = Store(directory / "replay.sqlite3")
         try:
-            result = await run_weekly_trace(case, store, household)
+            result = await run_weekly_trace(
+                case, store, household, live_model=live_model
+            )
         except WeeklyReplayError as exc:
             raise ExportError(f"{case.slug} · {exc}") from None
         return {
@@ -431,3 +438,17 @@ async def export_traces(
             return await build_report(cases[name], directory)
 
         return await share_submission_replays(tuple(cases), key, replay_case)
+
+
+async def export_live_model_traces(
+    model: BaseChatModel, key: str, names: tuple[str, ...] = LIVE_MODEL_CASES
+) -> list[tuple[str, str]]:
+    cases = {case.slug: case for case in WEEKLY_CASES if case.slug in LIVE_MODEL_CASES}
+    with TemporaryDirectory(prefix="meal-smith-live-") as root:
+
+        async def replay_case(name: str) -> dict[str, Any]:
+            directory = Path(root) / name
+            directory.mkdir()
+            return await build_report(cases[name], directory, live_model=model)
+
+        return await share_submission_replays(names, key, replay_case, live_model=True)
