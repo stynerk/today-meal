@@ -16,7 +16,6 @@ from langchain_core.language_models.fake_chat_models import FakeMessagesListChat
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import BaseTool
 from langgraph.types import Command
-from langsmith import tracing_context
 
 from .domain import (
     Household,
@@ -26,6 +25,7 @@ from .domain import (
     MealRevision,
     normalized,
 )
+from .langsmith_replay import agent_tracing
 from .model_failures import ModelCallError, classify_model_failure
 
 SYSTEM_PROMPT = """가족 식단을 돕는 조리 계획 에이전트다. 먼저 read_household 도구를 불러 재고,
@@ -209,7 +209,7 @@ def decide(
         request_text += " 이 아침은 식사 날짜의 서울 시간 07:30 무렵에 먹어요."
     if quick_breakfast:
         request_text += f" 재료 손질부터 완성까지 {BREAKFAST_MAX_MINUTES}분 이내인 메뉴만 제안해 줘."
-    with tracing_context(enabled=False):
+    with agent_tracing():
         state = agent.invoke(
             {
                 "messages": [

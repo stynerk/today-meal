@@ -17,11 +17,11 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import BaseTool
 from langgraph.types import Command
-from langsmith import tracing_context
 from pydantic import Field, ValidationError, model_validator
 
 from .decision import BREAKFAST_MAX_MINUTES, DecisionError, ReplayModel
 from .domain import Line, MealProposal, Need, ShortText, StrictModel, normalized
+from .langsmith_replay import agent_tracing
 from .model_failures import ModelCallError, classify_model_failure
 
 WeeklyMealKind = Literal["breakfast", "dinner"]
@@ -242,7 +242,7 @@ def generate_weekly_plan(
         response_format=ToolStrategy(WeeklyDraft),
         system_prompt=WEEKLY_PROMPT,
     )
-    with tracing_context(enabled=False):
+    with agent_tracing():
         result = agent.invoke(
             {
                 "messages": [

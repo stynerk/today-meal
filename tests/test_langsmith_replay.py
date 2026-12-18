@@ -9,14 +9,17 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID
 
+from langsmith import tracing_context
 from langsmith import utils as smith_utils
 from requests import Response, Session
 
 from meal_alert.__main__ import main
-from meal_alert.export_traces import CASES, DEFAULT_OUTPUT
+from meal_alert.decision import decide, replay_model
+from meal_alert.domain import Household, MealEvent
+from meal_alert.export_traces import CASES, DEFAULT_OUTPUT, SCHEDULED_AT
 from meal_alert.langsmith_replay import API_URL, WEB_URL
 from meal_alert.state import Store
-from meal_alert.weekly_plan import replay_weekly_model
+from meal_alert.weekly_plan import generate_weekly_plan, replay_weekly_model
 from meal_alert.weekly_store import WeeklyStore
 
 CASES_TO_SHARE = (
@@ -89,7 +92,7 @@ class LangSmithReplayTests(unittest.TestCase):
             client.assert_not_called()
             request.assert_not_called()
 
-    def test_shares_each_fresh_synthetic_run_after_uploading_read_child(self):
+    def test_shares_only_roots_after_uploading_each_real_agent_graph(self):
         requests = []
         tokens: dict[str, str] = {}
 
@@ -98,6 +101,7 @@ class LangSmithReplayTests(unittest.TestCase):
             requests.append((method, url, body))
             self.assertEqual(kwargs["headers"]["x-api-key"], SMITH_KEY)
             self.assertTrue(url.startswith(API_URL + "/runs"))
+            self.assertFalse(kwargs["allow_redirects"])
             response = Response()
             response.url = url
             response.status_code = 200
@@ -109,7 +113,17 @@ class LangSmithReplayTests(unittest.TestCase):
                 response._content = b"{}"
             return response
 
-        env = {**TRACING_ENV, "MEAL_DATA_DIR": "", "DISCORD_BOT_TOKEN": PRIVATE_TOKEN}
+        env = {
+            **TRACING_ENV,
+            "MEAL_DATA_DIR": "",
+            "DISCORD_BOT_TOKEN": PRIVATE_TOKEN,
+            "LANGSMITH_RUNS_ENDPOINTS": json.dumps(
+                {"https://wrong.example": PRIVATE_TOKEN}
+            ),
+        }
+        del env[
+            "LANGSMITH_ENDPOINT"
+        ]  # The SDK rejects endpoint and replica env options together.
         self.output_dir.mkdir()
         # The CLI writes fresh reports without taking outbound inputs from output files.
         existing = self.output_dir / "03-shopping-declined.json"
@@ -123,9 +137,16 @@ class LangSmithReplayTests(unittest.TestCase):
         ):
             result, output = self.invoke(*self.export_args, "--langsmith")
         self.assertEqual(result, 0, output)
-        self.assertEqual([method for method, _, _ in requests], ["POST"] * 10 + ["PUT"] * 5)
+        methods = [method for method, _, _ in requests]
+        self.assertEqual(methods[-5:], ["PUT"] * 5)
+        self.assertNotIn("PUT", methods[:-5])
         runs = [body for method, _, body in requests if method == "POST"]
-        roots = [body for body in runs if body["run_type"] == "chain"]
+        updates = {
+            url.rsplit("/", 1)[-1]: body
+            for method, url, body in requests
+            if method == "PATCH"
+        }
+        roots = [body for body in runs if body.get("parent_run_id") is None]
         self.assertEqual(tuple(run["name"] for run in roots), CASES_TO_SHARE)
         self.assertEqual(
             output.splitlines()[1:],
@@ -133,40 +154,123 @@ class LangSmithReplayTests(unittest.TestCase):
         )
         for root in roots:
             self.assertEqual(root["session_name"], "submission-example")
-            self.assertEqual(root["inputs"]["source"], "synthetic-replay")
+            self.assertEqual(
+                root["inputs"], {"case": root["name"], "source": "synthetic-replay"}
+            )
             self.assertEqual(root["trace_id"], root["id"])
-            children = [run for run in runs if run.get("parent_run_id") == root["id"]]
-            self.assertEqual(len(children), 1)
-            child = children[0]
-            self.assertEqual(child["trace_id"], root["id"])
-            self.assertTrue(child["dotted_order"].startswith(root["dotted_order"] + "."))
-            self.assertEqual(child["run_type"], "tool")
+            case_runs = {
+                run["id"]: run for run in runs if run["trace_id"] == root["id"]
+            }
+            descendants = [run for run in case_runs.values() if run["id"] != root["id"]]
+            self.assertTrue(
+                all(run["parent_run_id"] in case_runs for run in descendants)
+            )
+            self.assertTrue(
+                all(
+                    run["dotted_order"].startswith(root["dotted_order"] + ".")
+                    for run in descendants
+                )
+            )
+            names = {run["name"] for run in descendants}
+            self.assertIn("LangGraph", names)
+            self.assertIn("FilesystemMiddleware.wrap_model_call", names)
+            self.assertTrue(any(run["run_type"] == "llm" for run in descendants))
+            tool_name = (
+                "read_household"
+                if root["name"] == "03-shopping-declined"
+                else "read_week_context"
+            )
+            tool = next(run for run in descendants if run["name"] == tool_name)
+            self.assertEqual(tool["run_type"], "tool")
+            tool_output = json.dumps(updates[tool["id"]]["outputs"], ensure_ascii=False)
+            root_output = updates[root["id"]]["outputs"]
+            self.assertTrue(root_output["summary"])
             if root["name"] == "03-shopping-declined":
-                self.assertEqual(child["name"], "read_household")
-                self.assertIn("inventory", child["outputs"]["result"])
-                self.assertEqual(root["outputs"]["decisions"][0]["action"], "shopping_declined")
+                self.assertIn("inventory", tool_output)
+                self.assertEqual(
+                    root_output["decisions"][0]["action"], "shopping_declined"
+                )
             else:
-                self.assertEqual(child["name"], "read_week_context")
-                self.assertEqual(child["outputs"]["result"]["meal_count"], 14)
-        self.assertIn("reason", roots[2]["outputs"]["decisions"][0])
-        self.assertEqual(roots[-1]["outputs"]["result"]["approved_dinner"], "카레")
-        serialized = json.dumps(runs, ensure_ascii=False) + output
+                self.assertIn("slots", tool_output)
+                self.assertIn("limit_tools.wrap_model_call", names)
+                self.assertIn("guard_tool.wrap_tool_call", names)
+        self.assertIn("reason", updates[roots[2]["id"]]["outputs"]["decisions"][0])
+        self.assertEqual(
+            updates[roots[-1]["id"]]["outputs"]["result"]["approved_dinner"], "카레"
+        )
+        serialized = (
+            json.dumps(runs + list(updates.values()), ensure_ascii=False) + output
+        )
         for marker in (PRIVATE_NAME, PRIVATE_CONTACT, PRIVATE_TOKEN, SMITH_KEY):
             self.assertNotIn(marker, serialized)
         for generated in self.output_dir.iterdir():
-            self.assertEqual(generated.read_bytes(), (DEFAULT_OUTPUT / generated.name).read_bytes())
+            self.assertEqual(
+                generated.read_bytes(), (DEFAULT_OUTPUT / generated.name).read_bytes()
+            )
 
     def test_provider_error_does_not_echo_response_or_discard_local_records(self):
+        attempted = []
+
+        def respond(_session, method, url, **_kwargs):
+            attempted.append(method)
+            response = Response()
+            response.url = url
+            if method == "PATCH":
+                response.status_code = 500
+                response._content = f"{PRIVATE_TOKEN} {SMITH_KEY}".encode()
+            else:
+                response.status_code = 200
+                response._content = b"{}"
+            return response
+
+        stderr = io.StringIO()
         with (
             patch.dict(os.environ, TRACING_ENV, clear=True),
-            patch.object(Session, "request", autospec=True, side_effect=RuntimeError(PRIVATE_TOKEN)),
+            patch.object(Session, "request", autospec=True, side_effect=respond),
+            redirect_stderr(stderr),
+            self.assertLogs() as logs,
         ):
             result, output = self.invoke(*self.export_args, "--langsmith")
         self.assertEqual(result, 1, output)
         self.assertIn("로컬 기록", output)
-        self.assertNotIn(PRIVATE_TOKEN, output)
-        self.assertNotIn(SMITH_KEY, output)
+        self.assertIn("PATCH", attempted)
+        self.assertNotIn("PUT", attempted)
+        diagnostic = output + stderr.getvalue() + "\n".join(logs.output)
+        self.assertNotIn(PRIVATE_TOKEN, diagnostic)
+        self.assertNotIn(SMITH_KEY, diagnostic)
         self.assertEqual(len(list(self.output_dir.iterdir())), 2 * len(CASES))
+
+    def test_direct_live_agents_disable_an_explicit_outer_context(self):
+        start = date(2026, 12, 17)
+        event = MealEvent.matching(SCHEDULED_AT)
+        assert event is not None
+        with (
+            patch.dict(os.environ, TRACING_ENV, clear=True),
+            patch.object(Session, "request", autospec=True) as request,
+            tracing_context(enabled=True, parent=False),
+        ):
+            proposal = decide(
+                replay_model(event, False, True),
+                event,
+                Household(preferences=[PRIVATE_NAME]),
+                [],
+                [],
+                lambda _: None,
+                lambda *_: None,
+            )
+            self.assertEqual(proposal.menu, "감자 수프")
+            plan = generate_weekly_plan(
+                replay_weekly_model(start),
+                start,
+                {},
+                [],
+                [],
+                [PRIVATE_CONTACT, PRIVATE_TOKEN],
+                lambda _: None,
+            )
+            self.assertEqual(len(plan.meals), 14)
+            self.assertTrue(smith_utils.tracing_is_enabled())
+            request.assert_not_called()
 
     def test_live_commands_ignore_ambient_tracing_and_reject_explicit_flag(self):
         start = date(2026, 12, 17)
@@ -194,7 +298,10 @@ class LangSmithReplayTests(unittest.TestCase):
 
         with (
             patch.dict(os.environ, env, clear=True),
-            patch("meal_alert.__main__.init_chat_model", return_value=replay_weekly_model(start)),
+            patch(
+                "meal_alert.__main__.init_chat_model",
+                return_value=replay_weekly_model(start),
+            ),
             patch("meal_alert.__main__.MealBot", side_effect=run_bot) as bot,
             patch("langsmith.Client.create_run") as create,
             patch("langsmith.Client.share_run") as share,
@@ -204,7 +311,10 @@ class LangSmithReplayTests(unittest.TestCase):
                 with self.subTest(command=args[0]):
                     result, output = self.invoke(*args)
                     self.assertEqual(result, 0, output)
-                    with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                    with (
+                        redirect_stderr(io.StringIO()),
+                        self.assertRaises(SystemExit) as error,
+                    ):
                         self.invoke(*args, "--langsmith")
                     self.assertEqual(error.exception.code, 2)
             bot.assert_called_once()

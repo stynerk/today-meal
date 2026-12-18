@@ -7,7 +7,11 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import Any
 
 from .domain import MealEvent
-from .langsmith_replay import share_submission_replays, validate_opt_in
+from .langsmith_replay import (
+    SUBMISSION_CASES,
+    share_submission_replays,
+    validate_opt_in,
+)
 from .replay import CORRECTION_SAMPLE, SAMPLE, run_replay
 from .replay_household import TEXT_SILENCE, run_household_replay
 from .replay_weekly_traces import (
@@ -414,6 +418,16 @@ async def export_traces(
             finally:
                 temporary.unlink(missing_ok=True)
 
-    if key is not None:
-        return share_submission_replays([report for _, report in reports], key)
-    return []
+    if key is None:
+        return []
+
+    cases = {case.slug: case for case, _ in reports if case.slug in SUBMISSION_CASES}
+    # Preserve the complete local alternative even if authenticated tracing fails.
+    with TemporaryDirectory(prefix="meal-smith-replay-") as root:
+
+        async def replay_case(name: str) -> dict[str, Any]:
+            directory = Path(root) / name
+            directory.mkdir()
+            return await build_report(cases[name], directory)
+
+        return await share_submission_replays(tuple(cases), key, replay_case)
