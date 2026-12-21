@@ -1,7 +1,7 @@
 # 가족 식단 알리미 — 설명서 (v0.4)
 
 - 작품명: 가족 식단 알리미
-- 팀명: [팀명: 추가 예정]
+- 팀명: today meal
 - 대회: 2026 LangChain Personal Agent Hackathon
 - 소스: [저장소 고정 커밋 링크: 추가 예정]
 
@@ -424,7 +424,7 @@ sequenceDiagram
 Python 3.11 이상, macOS 또는 Linux 셸. **가입, API 키, Discord 연결 없이** 재생할 수 있습니다. 첫 의존성 설치에만 인터넷이 필요합니다.
 
 ```sh
-git clone [저장소 주소] && cd [저장소 폴더] && git checkout [고정 커밋]
+git clone https://github.com/stynerk/langchain.git && cd langchain && git checkout [고정 커밋]
 ```
 
 ### 실행 기록 13건 다시 만들기
