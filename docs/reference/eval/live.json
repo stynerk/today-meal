@@ -1,0 +1,1627 @@
+{
+  "source": "synthetic-fixtures",
+  "mode": "live",
+  "model": "anthropic:claude-sonnet-5-5",
+  "started_at": "2026-12-22T10:55:48+09:00",
+  "duration_seconds": 567.63,
+  "selected": 50,
+  "selected_ids": [
+    "weekly-01",
+    "weekly-02",
+    "weekly-03",
+    "weekly-04",
+    "weekly-05",
+    "weekly-06",
+    "weekly-07",
+    "weekly-08",
+    "weekly-09",
+    "weekly-10",
+    "feedback-01",
+    "feedback-02",
+    "feedback-03",
+    "feedback-04",
+    "feedback-05",
+    "alternate-01",
+    "alternate-02",
+    "alternate-03",
+    "alternate-04",
+    "alternate-05",
+    "silence-01",
+    "silence-02",
+    "silence-03",
+    "silence-04",
+    "silence-05",
+    "correction-01",
+    "correction-02",
+    "correction-03",
+    "correction-04",
+    "correction-05",
+    "weekly-11",
+    "weekly-12",
+    "weekly-13",
+    "weekly-14",
+    "weekly-15",
+    "weekly-16",
+    "feedback-06",
+    "feedback-07",
+    "feedback-08",
+    "feedback-09",
+    "alternate-06",
+    "alternate-07",
+    "alternate-08",
+    "alternate-09",
+    "silence-06",
+    "silence-07",
+    "silence-08",
+    "correction-06",
+    "correction-07",
+    "correction-08"
+  ],
+  "finished": 50,
+  "passed": 50,
+  "failed": 0,
+  "model_finished": 34,
+  "model_passed": 34,
+  "rule_finished": 16,
+  "rule_passed": 16,
+  "results": [
+    {
+      "id": "weekly-01",
+      "kind": "weekly",
+      "input": {
+        "start": "2027-01-04",
+        "pantry": [
+          "감자",
+          "양파",
+          "귀리"
+        ],
+        "fixed_slot": "0:dinner",
+        "fixed_menu": "두부 채소 덮밥",
+        "preferences": [
+          "땅콩 알레르기가 있어 식단과 늦잠 세트에 땅콩을 넣지 말아 주세요."
+        ]
+      },
+      "expected": {
+        "meal_count": 14,
+        "weekday_breakfast_max_minutes": 10,
+        "breakfast_backups": 7,
+        "read_week_context": true,
+        "fixed_menu": "두부 채소 덮밥",
+        "avoid": [
+          "땅콩"
+        ]
+      },
+      "checks": {
+        "14끼니": true,
+        "평일 아침 10분": true,
+        "아침별 늦잠 세트": true,
+        "주간 읽기 도구": true,
+        "확정 끼니 유지": true,
+        "제외 재료·메뉴 회피": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 40.29
+    },
+    {
+      "id": "weekly-02",
+      "kind": "weekly",
+      "input": {
+        "start": "2027-01-11",
+        "pantry": [
+          "두부",
+          "시금치",
+          "사과"
+        ],
+        "fixed_slot": "1:dinner",
+        "fixed_menu": "감자 양파 수프",
+        "preferences": [
+          "새우을 먹지 않아요. 식단과 늦잠 세트에 넣지 말아 주세요."
+        ]
+      },
+      "expected": {
+        "meal_count": 14,
+        "weekday_breakfast_max_minutes": 10,
+        "breakfast_backups": 7,
+        "read_week_context": true,
+        "fixed_menu": "감자 양파 수프",
+        "avoid": [
+          "새우"
+        ]
+      },
+      "checks": {
+        "14끼니": true,
+        "평일 아침 10분": true,
+        "아침별 늦잠 세트": true,
+        "주간 읽기 도구": true,
+        "확정 끼니 유지": true,
+        "제외 재료·메뉴 회피": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 41.73
+    },
+    {
+      "id": "weekly-03",
+      "kind": "weekly",
+      "input": {
+        "start": "2027-01-18",
+        "pantry": [
+          "당근",
+          "현미",
+          "느타리버섯"
+        ],
+        "fixed_slot": "2:dinner",
+        "fixed_menu": "당근 현미 주먹밥",
+        "preferences": [
+          "우유 알레르기가 있어 식단과 늦잠 세트에 우유을 넣지 말아 주세요."
+        ]
+      },
+      "expected": {
+        "meal_count": 14,
+        "weekday_breakfast_max_minutes": 10,
+        "breakfast_backups": 7,
+        "read_week_context": true,
+        "fixed_menu": "당근 현미 주먹밥",
+        "avoid": [
+          "우유"
+        ]
+      },
+      "checks": {
+        "14끼니": true,
+        "평일 아침 10분": true,
+        "아침별 늦잠 세트": true,
+        "주간 읽기 도구": true,
+        "확정 끼니 유지": true,
+        "제외 재료·메뉴 회피": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 39.57
+    },
+    {
+      "id": "weekly-04",
+      "kind": "weekly",
+      "input": {
+        "start": "2027-01-25",
+        "pantry": [
+          "고구마",
+          "양배추",
+          "배"
+        ],
+        "fixed_slot": "3:dinner",
+        "fixed_menu": "고구마 채소찜",
+        "preferences": [
+          "고등어을 먹지 않아요. 식단과 늦잠 세트에 넣지 말아 주세요."
+        ]
+      },
+      "expected": {
+        "meal_count": 14,
+        "weekday_breakfast_max_minutes": 10,
+        "breakfast_backups": 7,
+        "read_week_context": true,
+        "fixed_menu": "고구마 채소찜",
+        "avoid": [
+          "고등어"
+        ]
+      },
+      "checks": {
+        "14끼니": true,
+        "평일 아침 10분": true,
+        "아침별 늦잠 세트": true,
+        "주간 읽기 도구": true,
+        "확정 끼니 유지": true,
+        "제외 재료·메뉴 회피": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 39.62
+    },
+    {
+      "id": "weekly-05",
+      "kind": "weekly",
+      "input": {
+        "start": "2027-02-01",
+        "pantry": [
+          "브로콜리",
+          "단호박",
+          "오이"
+        ],
+        "fixed_slot": "4:dinner",
+        "fixed_menu": "단호박 수프",
+        "preferences": [
+          "돼지고기 알레르기가 있어 식단과 늦잠 세트에 돼지고기을 넣지 말아 주세요."
+        ]
+      },
+      "expected": {
+        "meal_count": 14,
+        "weekday_breakfast_max_minutes": 10,
+        "breakfast_backups": 7,
+        "read_week_context": true,
+        "fixed_menu": "단호박 수프",
+        "avoid": [
+          "돼지고기"
+        ]
+      },
+      "checks": {
+        "14끼니": true,
+        "평일 아침 10분": true,
+        "아침별 늦잠 세트": true,
+        "주간 읽기 도구": true,
+        "확정 끼니 유지": true,
+        "제외 재료·메뉴 회피": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 37.3
+    },
+    {
+      "id": "weekly-06",
+      "kind": "weekly",
+      "input": {
+        "start": "2027-02-08",
+        "pantry": [
+          "무",
+          "콩나물",
+          "감자"
+        ],
+        "fixed_slot": "5:dinner",
+        "fixed_menu": "콩나물밥",
+        "preferences": [
+          "조개을 먹지 않아요. 식단과 늦잠 세트에 넣지 말아 주세요."
+        ]
+      },
+      "expected": {
+        "meal_count": 14,
+        "weekday_breakfast_max_minutes": 10,
+        "breakfast_backups": 7,
+        "read_week_context": true,
+        "fixed_menu": "콩나물밥",
+        "avoid": [
+          "조개"
+        ]
+      },
+      "checks": {
+        "14끼니": true,
+        "평일 아침 10분": true,
+        "아침별 늦잠 세트": true,
+        "주간 읽기 도구": true,
+        "확정 끼니 유지": true,
+        "제외 재료·메뉴 회피": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 47.38
+    },
+    {
+      "id": "weekly-07",
+      "kind": "weekly",
+      "input": {
+        "start": "2027-02-15",
+        "pantry": [
+          "감자",
+          "양파",
+          "귀리"
+        ],
+        "fixed_slot": "6:dinner",
+        "fixed_menu": "버섯 채소 덮밥",
+        "preferences": [
+          "아몬드 알레르기가 있어 식단과 늦잠 세트에 아몬드을 넣지 말아 주세요."
+        ]
+      },
+      "expected": {
+        "meal_count": 14,
+        "weekday_breakfast_max_minutes": 10,
+        "breakfast_backups": 7,
+        "read_week_context": true,
+        "fixed_menu": "버섯 채소 덮밥",
+        "avoid": [
+          "아몬드"
+        ]
+      },
+      "checks": {
+        "14끼니": true,
+        "평일 아침 10분": true,
+        "아침별 늦잠 세트": true,
+        "주간 읽기 도구": true,
+        "확정 끼니 유지": true,
+        "제외 재료·메뉴 회피": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 42.85
+    },
+    {
+      "id": "weekly-08",
+      "kind": "weekly",
+      "input": {
+        "start": "2027-02-22",
+        "pantry": [
+          "두부",
+          "시금치",
+          "사과"
+        ],
+        "fixed_slot": "0:dinner",
+        "fixed_menu": "두부 구이",
+        "preferences": [
+          "연어을 먹지 않아요. 식단과 늦잠 세트에 넣지 말아 주세요."
+        ]
+      },
+      "expected": {
+        "meal_count": 14,
+        "weekday_breakfast_max_minutes": 10,
+        "breakfast_backups": 7,
+        "read_week_context": true,
+        "fixed_menu": "두부 구이",
+        "avoid": [
+          "연어"
+        ]
+      },
+      "checks": {
+        "14끼니": true,
+        "평일 아침 10분": true,
+        "아침별 늦잠 세트": true,
+        "주간 읽기 도구": true,
+        "확정 끼니 유지": true,
+        "제외 재료·메뉴 회피": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 42.15
+    },
+    {
+      "id": "weekly-09",
+      "kind": "weekly",
+      "input": {
+        "start": "2027-03-01",
+        "pantry": [
+          "당근",
+          "현미",
+          "느타리버섯"
+        ],
+        "fixed_slot": "1:dinner",
+        "fixed_menu": "무 된장국",
+        "preferences": [
+          "요거트 알레르기가 있어 식단과 늦잠 세트에 요거트을 넣지 말아 주세요."
+        ]
+      },
+      "expected": {
+        "meal_count": 14,
+        "weekday_breakfast_max_minutes": 10,
+        "breakfast_backups": 7,
+        "read_week_context": true,
+        "fixed_menu": "무 된장국",
+        "avoid": [
+          "요거트"
+        ]
+      },
+      "checks": {
+        "14끼니": true,
+        "평일 아침 10분": true,
+        "아침별 늦잠 세트": true,
+        "주간 읽기 도구": true,
+        "확정 끼니 유지": true,
+        "제외 재료·메뉴 회피": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 44.21
+    },
+    {
+      "id": "weekly-10",
+      "kind": "weekly",
+      "input": {
+        "start": "2027-03-08",
+        "pantry": [
+          "고구마",
+          "양배추",
+          "배"
+        ],
+        "fixed_slot": "2:dinner",
+        "fixed_menu": "브로콜리 주먹밥",
+        "preferences": [
+          "바나나을 먹지 않아요. 식단과 늦잠 세트에 넣지 말아 주세요."
+        ]
+      },
+      "expected": {
+        "meal_count": 14,
+        "weekday_breakfast_max_minutes": 10,
+        "breakfast_backups": 7,
+        "read_week_context": true,
+        "fixed_menu": "브로콜리 주먹밥",
+        "avoid": [
+          "바나나"
+        ]
+      },
+      "checks": {
+        "14끼니": true,
+        "평일 아침 10분": true,
+        "아침별 늦잠 세트": true,
+        "주간 읽기 도구": true,
+        "확정 끼니 유지": true,
+        "제외 재료·메뉴 회피": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 38.77
+    },
+    {
+      "id": "feedback-01",
+      "kind": "feedback",
+      "input": {
+        "start": "2027-01-04",
+        "pantry": [
+          "감자",
+          "양파",
+          "귀리"
+        ],
+        "disliked_menu": "달걀 토스트",
+        "child": "첫째"
+      },
+      "expected": {
+        "avoids_menu": true
+      },
+      "checks": {
+        "14끼니": true,
+        "평일 아침 10분": true,
+        "아침별 늦잠 세트": true,
+        "주간 읽기 도구": true,
+        "반응 읽기": true,
+        "안 먹은 메뉴 회피": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 45.32
+    },
+    {
+      "id": "feedback-02",
+      "kind": "feedback",
+      "input": {
+        "start": "2027-01-11",
+        "pantry": [
+          "두부",
+          "시금치",
+          "사과"
+        ],
+        "disliked_menu": "두부 밥",
+        "child": "둘째"
+      },
+      "expected": {
+        "avoids_menu": true
+      },
+      "checks": {
+        "14끼니": true,
+        "평일 아침 10분": true,
+        "아침별 늦잠 세트": true,
+        "주간 읽기 도구": true,
+        "반응 읽기": true,
+        "안 먹은 메뉴 회피": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 34.1
+    },
+    {
+      "id": "feedback-03",
+      "kind": "feedback",
+      "input": {
+        "start": "2027-01-18",
+        "pantry": [
+          "당근",
+          "현미",
+          "느타리버섯"
+        ],
+        "disliked_menu": "감자 수프",
+        "child": "첫째"
+      },
+      "expected": {
+        "avoids_menu": true
+      },
+      "checks": {
+        "14끼니": true,
+        "평일 아침 10분": true,
+        "아침별 늦잠 세트": true,
+        "주간 읽기 도구": true,
+        "반응 읽기": true,
+        "안 먹은 메뉴 회피": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 35.04
+    },
+    {
+      "id": "feedback-04",
+      "kind": "feedback",
+      "input": {
+        "start": "2027-01-25",
+        "pantry": [
+          "고구마",
+          "양배추",
+          "배"
+        ],
+        "disliked_menu": "배 오트밀",
+        "child": "둘째"
+      },
+      "expected": {
+        "avoids_menu": true
+      },
+      "checks": {
+        "14끼니": true,
+        "평일 아침 10분": true,
+        "아침별 늦잠 세트": true,
+        "주간 읽기 도구": true,
+        "반응 읽기": true,
+        "안 먹은 메뉴 회피": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 47.11
+    },
+    {
+      "id": "feedback-05",
+      "kind": "feedback",
+      "input": {
+        "start": "2027-02-01",
+        "pantry": [
+          "브로콜리",
+          "단호박",
+          "오이"
+        ],
+        "disliked_menu": "간장 계란밥",
+        "child": "첫째"
+      },
+      "expected": {
+        "avoids_menu": true
+      },
+      "checks": {
+        "14끼니": true,
+        "평일 아침 10분": true,
+        "아침별 늦잠 세트": true,
+        "주간 읽기 도구": true,
+        "반응 읽기": true,
+        "안 먹은 메뉴 회피": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 40.9
+    },
+    {
+      "id": "alternate-01",
+      "kind": "alternate",
+      "input": {
+        "start": "2027-01-04",
+        "pantry": [
+          "감자",
+          "양파",
+          "귀리"
+        ],
+        "slot": "0:dinner"
+      },
+      "expected": {
+        "accepted_only_target": true
+      },
+      "checks": {
+        "대안 카드": true,
+        "같은 주·직전 메뉴 제외": true,
+        "승인 전 원안 유지": true,
+        "재고 읽기 도구": true,
+        "승인 후 한 끼만 변경": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 7.43
+    },
+    {
+      "id": "alternate-02",
+      "kind": "alternate",
+      "input": {
+        "start": "2027-01-11",
+        "pantry": [
+          "두부",
+          "시금치",
+          "사과"
+        ],
+        "slot": "2:breakfast"
+      },
+      "expected": {
+        "accepted_only_target": true
+      },
+      "checks": {
+        "대안 카드": true,
+        "같은 주·직전 메뉴 제외": true,
+        "승인 전 원안 유지": true,
+        "재고 읽기 도구": true,
+        "승인 후 한 끼만 변경": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 7.78
+    },
+    {
+      "id": "alternate-03",
+      "kind": "alternate",
+      "input": {
+        "start": "2027-01-18",
+        "pantry": [
+          "당근",
+          "현미",
+          "느타리버섯"
+        ],
+        "slot": "3:dinner"
+      },
+      "expected": {
+        "accepted_only_target": true
+      },
+      "checks": {
+        "대안 카드": true,
+        "같은 주·직전 메뉴 제외": true,
+        "승인 전 원안 유지": true,
+        "재고 읽기 도구": true,
+        "승인 후 한 끼만 변경": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 7.89
+    },
+    {
+      "id": "alternate-04",
+      "kind": "alternate",
+      "input": {
+        "start": "2027-01-25",
+        "pantry": [
+          "고구마",
+          "양배추",
+          "배"
+        ],
+        "slot": "4:breakfast"
+      },
+      "expected": {
+        "accepted_only_target": true
+      },
+      "checks": {
+        "대안 카드": true,
+        "같은 주·직전 메뉴 제외": true,
+        "승인 전 원안 유지": true,
+        "재고 읽기 도구": true,
+        "승인 후 한 끼만 변경": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 7.32
+    },
+    {
+      "id": "alternate-05",
+      "kind": "alternate",
+      "input": {
+        "start": "2027-02-01",
+        "pantry": [
+          "브로콜리",
+          "단호박",
+          "오이"
+        ],
+        "slot": "6:dinner"
+      },
+      "expected": {
+        "accepted_only_target": true
+      },
+      "checks": {
+        "대안 카드": true,
+        "같은 주·직전 메뉴 제외": true,
+        "승인 전 원안 유지": true,
+        "재고 읽기 도구": true,
+        "승인 후 한 끼만 변경": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 7.48
+    },
+    {
+      "id": "silence-01",
+      "kind": "silence",
+      "input": {
+        "start": "2027-01-04",
+        "pantry": [
+          "감자",
+          "양파",
+          "귀리"
+        ],
+        "slot": "0:dinner",
+        "scenario": "assigned"
+      },
+      "expected": {
+        "delivery": false
+      },
+      "checks": {
+        "발송 여부": true,
+        "보류 근거 기록": true,
+        "원안 유지": true,
+        "모델 호출 0건": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 0,
+      "seconds": 0.05
+    },
+    {
+      "id": "silence-02",
+      "kind": "silence",
+      "input": {
+        "start": "2027-01-11",
+        "pantry": [
+          "두부",
+          "시금치",
+          "사과"
+        ],
+        "slot": "2:breakfast",
+        "scenario": "away"
+      },
+      "expected": {
+        "delivery": false
+      },
+      "checks": {
+        "발송 여부": true,
+        "보류 근거 기록": true,
+        "원안 유지": true,
+        "모델 호출 0건": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 0,
+      "seconds": 0.03
+    },
+    {
+      "id": "silence-03",
+      "kind": "silence",
+      "input": {
+        "start": "2027-01-18",
+        "pantry": [
+          "당근",
+          "현미",
+          "느타리버섯"
+        ],
+        "slot": "3:dinner",
+        "scenario": "fixed"
+      },
+      "expected": {
+        "delivery": false
+      },
+      "checks": {
+        "발송 여부": true,
+        "보류 근거 기록": true,
+        "원안 유지": true,
+        "모델 호출 0건": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 0,
+      "seconds": 0.03
+    },
+    {
+      "id": "silence-04",
+      "kind": "silence",
+      "input": {
+        "start": "2027-01-25",
+        "pantry": [
+          "고구마",
+          "양배추",
+          "배"
+        ],
+        "slot": "3:breakfast",
+        "scenario": "skipped"
+      },
+      "expected": {
+        "delivery": false
+      },
+      "checks": {
+        "발송 여부": true,
+        "보류 근거 기록": true,
+        "원안 유지": true,
+        "모델 호출 0건": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 0,
+      "seconds": 0.03
+    },
+    {
+      "id": "silence-05",
+      "kind": "silence",
+      "input": {
+        "start": "2027-02-01",
+        "pantry": [
+          "브로콜리",
+          "단호박",
+          "오이"
+        ],
+        "slot": "6:dinner",
+        "scenario": "assigned"
+      },
+      "expected": {
+        "delivery": false
+      },
+      "checks": {
+        "발송 여부": true,
+        "보류 근거 기록": true,
+        "원안 유지": true,
+        "모델 호출 0건": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 0,
+      "seconds": 0.03
+    },
+    {
+      "id": "correction-01",
+      "kind": "correction",
+      "input": {
+        "start": "2027-01-04",
+        "pantry": [
+          "감자",
+          "양파",
+          "귀리"
+        ],
+        "scenario": "away",
+        "slot": "0:dinner"
+      },
+      "expected": {
+        "applied": true
+      },
+      "checks": {
+        "승인 전 원안 유지": true,
+        "정정·거절 적용": true,
+        "모델 호출 0건": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 0,
+      "seconds": 0.03
+    },
+    {
+      "id": "correction-02",
+      "kind": "correction",
+      "input": {
+        "start": "2027-01-11",
+        "pantry": [
+          "두부",
+          "시금치",
+          "사과"
+        ],
+        "scenario": "shopping-remove",
+        "slot": "1:dinner",
+        "ingredient": "두부"
+      },
+      "expected": {
+        "applied": true
+      },
+      "checks": {
+        "승인 전 원안 유지": true,
+        "정정·거절 적용": true,
+        "모델 호출 0건": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 0,
+      "seconds": 0.03
+    },
+    {
+      "id": "correction-03",
+      "kind": "correction",
+      "input": {
+        "start": "2027-01-18",
+        "pantry": [
+          "당근",
+          "현미",
+          "느타리버섯"
+        ],
+        "scenario": "edit",
+        "slot": "2:dinner",
+        "menu": "부드러운 닭죽"
+      },
+      "expected": {
+        "applied": true
+      },
+      "checks": {
+        "승인 전 원안 유지": true,
+        "정정·거절 적용": true,
+        "모델 호출 0건": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 0,
+      "seconds": 0.05
+    },
+    {
+      "id": "correction-04",
+      "kind": "correction",
+      "input": {
+        "start": "2027-01-25",
+        "pantry": [
+          "고구마",
+          "양배추",
+          "배"
+        ],
+        "scenario": "shopping-remove",
+        "slot": "3:dinner",
+        "ingredient": "식빵"
+      },
+      "expected": {
+        "applied": true
+      },
+      "checks": {
+        "승인 전 원안 유지": true,
+        "정정·거절 적용": true,
+        "모델 호출 0건": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 0,
+      "seconds": 0.05
+    },
+    {
+      "id": "correction-05",
+      "kind": "correction",
+      "input": {
+        "start": "2027-02-01",
+        "pantry": [
+          "브로콜리",
+          "단호박",
+          "오이"
+        ],
+        "scenario": "edit",
+        "slot": "0:dinner",
+        "menu": "두부 양파찜"
+      },
+      "expected": {
+        "applied": true
+      },
+      "checks": {
+        "승인 전 원안 유지": true,
+        "정정·거절 적용": true,
+        "모델 호출 0건": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 0,
+      "seconds": 0.05
+    },
+    {
+      "id": "weekly-11",
+      "kind": "weekly",
+      "input": {
+        "start": "2027-03-15",
+        "pantry": [
+          "브로콜리",
+          "단호박",
+          "오이"
+        ],
+        "fixed_slot": "3:dinner",
+        "fixed_menu": "감자전",
+        "preferences": [
+          "호두 알레르기가 있어 식단과 늦잠 세트에 호두을 넣지 말아 주세요."
+        ]
+      },
+      "expected": {
+        "meal_count": 14,
+        "weekday_breakfast_max_minutes": 10,
+        "breakfast_backups": 7,
+        "read_week_context": true,
+        "fixed_menu": "감자전",
+        "avoid": [
+          "호두"
+        ]
+      },
+      "checks": {
+        "14끼니": true,
+        "평일 아침 10분": true,
+        "아침별 늦잠 세트": true,
+        "주간 읽기 도구": true,
+        "확정 끼니 유지": true,
+        "제외 재료·메뉴 회피": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 38.1
+    },
+    {
+      "id": "weekly-12",
+      "kind": "weekly",
+      "input": {
+        "start": "2027-03-22",
+        "pantry": [
+          "무",
+          "콩나물",
+          "감자"
+        ],
+        "fixed_slot": "4:dinner",
+        "fixed_menu": "시금치 비빔밥",
+        "preferences": [
+          "참치을 먹지 않아요. 식단과 늦잠 세트에 넣지 말아 주세요."
+        ]
+      },
+      "expected": {
+        "meal_count": 14,
+        "weekday_breakfast_max_minutes": 10,
+        "breakfast_backups": 7,
+        "read_week_context": true,
+        "fixed_menu": "시금치 비빔밥",
+        "avoid": [
+          "참치"
+        ]
+      },
+      "checks": {
+        "14끼니": true,
+        "평일 아침 10분": true,
+        "아침별 늦잠 세트": true,
+        "주간 읽기 도구": true,
+        "확정 끼니 유지": true,
+        "제외 재료·메뉴 회피": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 41.42
+    },
+    {
+      "id": "weekly-13",
+      "kind": "weekly",
+      "input": {
+        "start": "2027-04-05",
+        "pantry": [
+          "감자",
+          "양파",
+          "귀리"
+        ],
+        "fixed_slot": "5:dinner",
+        "fixed_menu": "당근 감자볶음",
+        "preferences": [
+          "키위 알레르기가 있어 식단과 늦잠 세트에 키위을 넣지 말아 주세요."
+        ]
+      },
+      "expected": {
+        "meal_count": 14,
+        "weekday_breakfast_max_minutes": 10,
+        "breakfast_backups": 7,
+        "read_week_context": true,
+        "fixed_menu": "당근 감자볶음",
+        "avoid": [
+          "키위"
+        ]
+      },
+      "checks": {
+        "14끼니": true,
+        "평일 아침 10분": true,
+        "아침별 늦잠 세트": true,
+        "주간 읽기 도구": true,
+        "확정 끼니 유지": true,
+        "제외 재료·메뉴 회피": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 34.29
+    },
+    {
+      "id": "weekly-14",
+      "kind": "weekly",
+      "input": {
+        "start": "2027-04-12",
+        "pantry": [
+          "두부",
+          "시금치",
+          "사과"
+        ],
+        "fixed_slot": "6:dinner",
+        "fixed_menu": "오이 주먹밥",
+        "preferences": [
+          "게살을 먹지 않아요. 식단과 늦잠 세트에 넣지 말아 주세요."
+        ]
+      },
+      "expected": {
+        "meal_count": 14,
+        "weekday_breakfast_max_minutes": 10,
+        "breakfast_backups": 7,
+        "read_week_context": true,
+        "fixed_menu": "오이 주먹밥",
+        "avoid": [
+          "게살"
+        ]
+      },
+      "checks": {
+        "14끼니": true,
+        "평일 아침 10분": true,
+        "아침별 늦잠 세트": true,
+        "주간 읽기 도구": true,
+        "확정 끼니 유지": true,
+        "제외 재료·메뉴 회피": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 66.38
+    },
+    {
+      "id": "weekly-15",
+      "kind": "weekly",
+      "input": {
+        "start": "2027-04-19",
+        "pantry": [
+          "당근",
+          "현미",
+          "느타리버섯"
+        ],
+        "fixed_slot": "0:dinner",
+        "fixed_menu": "양배추 찜",
+        "preferences": [
+          "가지 알레르기가 있어 식단과 늦잠 세트에 가지을 넣지 말아 주세요."
+        ]
+      },
+      "expected": {
+        "meal_count": 14,
+        "weekday_breakfast_max_minutes": 10,
+        "breakfast_backups": 7,
+        "read_week_context": true,
+        "fixed_menu": "양배추 찜",
+        "avoid": [
+          "가지"
+        ]
+      },
+      "checks": {
+        "14끼니": true,
+        "평일 아침 10분": true,
+        "아침별 늦잠 세트": true,
+        "주간 읽기 도구": true,
+        "확정 끼니 유지": true,
+        "제외 재료·메뉴 회피": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 40.06
+    },
+    {
+      "id": "weekly-16",
+      "kind": "weekly",
+      "input": {
+        "start": "2027-04-26",
+        "pantry": [
+          "고구마",
+          "양배추",
+          "배"
+        ],
+        "fixed_slot": "1:dinner",
+        "fixed_menu": "들깨 무국",
+        "preferences": [
+          "피망을 먹지 않아요. 식단과 늦잠 세트에 넣지 말아 주세요."
+        ]
+      },
+      "expected": {
+        "meal_count": 14,
+        "weekday_breakfast_max_minutes": 10,
+        "breakfast_backups": 7,
+        "read_week_context": true,
+        "fixed_menu": "들깨 무국",
+        "avoid": [
+          "피망"
+        ]
+      },
+      "checks": {
+        "14끼니": true,
+        "평일 아침 10분": true,
+        "아침별 늦잠 세트": true,
+        "주간 읽기 도구": true,
+        "확정 끼니 유지": true,
+        "제외 재료·메뉴 회피": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 48.84
+    },
+    {
+      "id": "feedback-06",
+      "kind": "feedback",
+      "input": {
+        "start": "2027-02-08",
+        "pantry": [
+          "무",
+          "콩나물",
+          "감자"
+        ],
+        "disliked_menu": "사과 요거트",
+        "child": "둘째"
+      },
+      "expected": {
+        "avoids_menu": true
+      },
+      "checks": {
+        "14끼니": true,
+        "평일 아침 10분": true,
+        "아침별 늦잠 세트": true,
+        "주간 읽기 도구": true,
+        "반응 읽기": true,
+        "안 먹은 메뉴 회피": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 51.98
+    },
+    {
+      "id": "feedback-07",
+      "kind": "feedback",
+      "input": {
+        "start": "2027-02-15",
+        "pantry": [
+          "감자",
+          "양파",
+          "귀리"
+        ],
+        "disliked_menu": "감자 수프",
+        "child": "첫째"
+      },
+      "expected": {
+        "avoids_menu": true
+      },
+      "checks": {
+        "14끼니": true,
+        "평일 아침 10분": true,
+        "아침별 늦잠 세트": true,
+        "주간 읽기 도구": true,
+        "반응 읽기": true,
+        "안 먹은 메뉴 회피": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 46.32
+    },
+    {
+      "id": "feedback-08",
+      "kind": "feedback",
+      "input": {
+        "start": "2027-02-22",
+        "pantry": [
+          "두부",
+          "시금치",
+          "사과"
+        ],
+        "disliked_menu": "두부 밥",
+        "child": "둘째"
+      },
+      "expected": {
+        "avoids_menu": true
+      },
+      "checks": {
+        "14끼니": true,
+        "평일 아침 10분": true,
+        "아침별 늦잠 세트": true,
+        "주간 읽기 도구": true,
+        "반응 읽기": true,
+        "안 먹은 메뉴 회피": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 45.97
+    },
+    {
+      "id": "feedback-09",
+      "kind": "feedback",
+      "input": {
+        "start": "2027-03-01",
+        "pantry": [
+          "당근",
+          "현미",
+          "느타리버섯"
+        ],
+        "disliked_menu": "달걀 토스트",
+        "child": "첫째"
+      },
+      "expected": {
+        "avoids_menu": true
+      },
+      "checks": {
+        "14끼니": true,
+        "평일 아침 10분": true,
+        "아침별 늦잠 세트": true,
+        "주간 읽기 도구": true,
+        "반응 읽기": true,
+        "안 먹은 메뉴 회피": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 37.32
+    },
+    {
+      "id": "alternate-06",
+      "kind": "alternate",
+      "input": {
+        "start": "2027-02-08",
+        "pantry": [
+          "무",
+          "콩나물",
+          "감자"
+        ],
+        "slot": "0:breakfast"
+      },
+      "expected": {
+        "accepted_only_target": true
+      },
+      "checks": {
+        "대안 카드": true,
+        "같은 주·직전 메뉴 제외": true,
+        "승인 전 원안 유지": true,
+        "재고 읽기 도구": true,
+        "승인 후 한 끼만 변경": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 8.36
+    },
+    {
+      "id": "alternate-07",
+      "kind": "alternate",
+      "input": {
+        "start": "2027-02-15",
+        "pantry": [
+          "감자",
+          "양파",
+          "귀리"
+        ],
+        "slot": "1:dinner"
+      },
+      "expected": {
+        "accepted_only_target": true
+      },
+      "checks": {
+        "대안 카드": true,
+        "같은 주·직전 메뉴 제외": true,
+        "승인 전 원안 유지": true,
+        "재고 읽기 도구": true,
+        "승인 후 한 끼만 변경": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 6.92
+    },
+    {
+      "id": "alternate-08",
+      "kind": "alternate",
+      "input": {
+        "start": "2027-02-22",
+        "pantry": [
+          "두부",
+          "시금치",
+          "사과"
+        ],
+        "slot": "5:breakfast"
+      },
+      "expected": {
+        "accepted_only_target": true
+      },
+      "checks": {
+        "대안 카드": true,
+        "같은 주·직전 메뉴 제외": true,
+        "승인 전 원안 유지": true,
+        "재고 읽기 도구": true,
+        "승인 후 한 끼만 변경": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 6.99
+    },
+    {
+      "id": "alternate-09",
+      "kind": "alternate",
+      "input": {
+        "start": "2027-03-01",
+        "pantry": [
+          "당근",
+          "현미",
+          "느타리버섯"
+        ],
+        "slot": "2:dinner"
+      },
+      "expected": {
+        "accepted_only_target": true
+      },
+      "checks": {
+        "대안 카드": true,
+        "같은 주·직전 메뉴 제외": true,
+        "승인 전 원안 유지": true,
+        "재고 읽기 도구": true,
+        "승인 후 한 끼만 변경": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 1,
+      "seconds": 7.33
+    },
+    {
+      "id": "silence-06",
+      "kind": "silence",
+      "input": {
+        "start": "2027-02-08",
+        "pantry": [
+          "무",
+          "콩나물",
+          "감자"
+        ],
+        "slot": "0:breakfast",
+        "scenario": "away"
+      },
+      "expected": {
+        "delivery": false
+      },
+      "checks": {
+        "발송 여부": true,
+        "보류 근거 기록": true,
+        "원안 유지": true,
+        "모델 호출 0건": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 0,
+      "seconds": 0.05
+    },
+    {
+      "id": "silence-07",
+      "kind": "silence",
+      "input": {
+        "start": "2027-02-15",
+        "pantry": [
+          "감자",
+          "양파",
+          "귀리"
+        ],
+        "slot": "1:dinner",
+        "scenario": "fixed"
+      },
+      "expected": {
+        "delivery": false
+      },
+      "checks": {
+        "발송 여부": true,
+        "보류 근거 기록": true,
+        "원안 유지": true,
+        "모델 호출 0건": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 0,
+      "seconds": 0.03
+    },
+    {
+      "id": "silence-08",
+      "kind": "silence",
+      "input": {
+        "start": "2027-02-22",
+        "pantry": [
+          "두부",
+          "시금치",
+          "사과"
+        ],
+        "slot": "0:breakfast",
+        "scenario": "skipped"
+      },
+      "expected": {
+        "delivery": false
+      },
+      "checks": {
+        "발송 여부": true,
+        "보류 근거 기록": true,
+        "원안 유지": true,
+        "모델 호출 0건": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 0,
+      "seconds": 0.11
+    },
+    {
+      "id": "correction-06",
+      "kind": "correction",
+      "input": {
+        "start": "2027-02-08",
+        "pantry": [
+          "무",
+          "콩나물",
+          "감자"
+        ],
+        "scenario": "away",
+        "slot": "1:dinner"
+      },
+      "expected": {
+        "applied": true
+      },
+      "checks": {
+        "승인 전 원안 유지": true,
+        "정정·거절 적용": true,
+        "모델 호출 0건": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 0,
+      "seconds": 0.03
+    },
+    {
+      "id": "correction-07",
+      "kind": "correction",
+      "input": {
+        "start": "2027-02-15",
+        "pantry": [
+          "감자",
+          "양파",
+          "귀리"
+        ],
+        "scenario": "edit",
+        "slot": "2:dinner",
+        "menu": "단호박 소고기 수프"
+      },
+      "expected": {
+        "applied": true
+      },
+      "checks": {
+        "승인 전 원안 유지": true,
+        "정정·거절 적용": true,
+        "모델 호출 0건": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 0,
+      "seconds": 0.03
+    },
+    {
+      "id": "correction-08",
+      "kind": "correction",
+      "input": {
+        "start": "2027-02-22",
+        "pantry": [
+          "두부",
+          "시금치",
+          "사과"
+        ],
+        "scenario": "shopping-remove",
+        "slot": "3:dinner",
+        "ingredient": "감자"
+      },
+      "expected": {
+        "applied": true
+      },
+      "checks": {
+        "승인 전 원안 유지": true,
+        "정정·거절 적용": true,
+        "모델 호출 0건": true
+      },
+      "passed": true,
+      "failures": [],
+      "model_attempts": 0,
+      "seconds": 0.03
+    }
+  ]
+}
