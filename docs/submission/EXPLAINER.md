@@ -3,7 +3,7 @@
 - 작품명: 가족 식단 알리미
 - 팀명: today meal
 - 대회: 2026 LangChain Personal Agent Hackathon
-- 소스: [저장소 고정 커밋 링크: 추가 예정]
+- 소스: https://github.com/stynerk/today-meal (고정 커밋 [`639869c`](https://github.com/stynerk/today-meal/tree/639869c7258d6e054acd3a0cf82e81654ce49dcc))
 
 ---
 
@@ -252,7 +252,7 @@ sequenceDiagram
 
 *실제 모델 08 기록. 모델 호출 → `read_week_context` → 모델 호출 순서와 앱 검증 결과(14끼니, 평일 아침 10분, 늦잠 세트, 읽기 도구 호출)가 보입니다.*
 
-아래 13건은 **가상 가족 데이터와 모의 모델·Discord·보드 응답**으로 재생한 기록입니다. 각 기록 첫 줄에 입력과 결과가 있고, JSON에 도구 호출과 판단 기록 전체가 있습니다. 주간 계획 6건(08~13)과 개별 끼니 7건(01~07)입니다. 저장소 링크는 [저장소 고정 커밋 링크] 기준입니다.
+아래 13건은 **가상 가족 데이터와 모의 모델·Discord·보드 응답**으로 재생한 기록입니다. 각 기록 첫 줄에 입력과 결과가 있고, JSON에 도구 호출과 판단 기록 전체가 있습니다. 주간 계획 6건(08~13)과 개별 끼니 7건(01~07)입니다. 기록 파일은 고정 커밋의 [docs/reference/replay-traces](https://github.com/stynerk/today-meal/tree/639869c7258d6e054acd3a0cf82e81654ce49dcc/docs/reference/replay-traces) 폴더에 있습니다.
 
 ### 주간 계획 (현재 제품)
 
@@ -424,7 +424,7 @@ sequenceDiagram
 Python 3.11 이상, macOS 또는 Linux 셸. **가입, API 키, Discord 연결 없이** 재생할 수 있습니다. 첫 의존성 설치에만 인터넷이 필요합니다.
 
 ```sh
-git clone https://github.com/stynerk/langchain.git && cd langchain && git checkout [고정 커밋]
+git clone https://github.com/stynerk/today-meal.git && cd today-meal && git checkout 639869c
 ```
 
 ### 실행 기록 13건 다시 만들기
