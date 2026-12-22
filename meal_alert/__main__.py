@@ -3,6 +3,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sqlite3
 from datetime import date, datetime
 from pathlib import Path
@@ -16,6 +17,7 @@ from langsmith import tracing_context
 from .decision import DecisionError
 from .discord_bot import MealBot
 from .domain import KST, Household, MealEvent, breakfast_reminder_at
+from .eval_runner import DEFAULT_EVAL_OUTPUT, run_evaluation
 from .export_traces import (
     CASES,
     DEFAULT_OUTPUT,
@@ -443,6 +445,43 @@ def run_live_model_export(case: str | None) -> int:
     return int(len(links) != len(cases))
 
 
+def run_eval_command(args: argparse.Namespace) -> int:
+    if os.environ.get("MEAL_DATA_DIR"):
+        raise ConfigurationError("운영 데이터 경로가 설정되어 평가를 실행할 수 없어요.")
+    if not args.live_model:
+        return run_evaluation(args.output_dir, limit=args.limit, jobs=args.jobs)
+
+    name = configured_model()
+    if not re.fullmatch(r"anthropic:claude-[a-z0-9.-]+", name):
+        raise ConfigurationError(
+            "실제 평가에는 MEAL_MODEL에 Claude API 모델을 설정하세요."
+        )
+    try:
+        from anthropic import DefaultHttpxClient
+    except ImportError:
+        raise ConfigurationError("맥미니의 Claude SDK 설치를 확인하세요.") from None
+
+    with DefaultHttpxClient(timeout=120, follow_redirects=False) as transport:
+        model = adapt_model(
+            name,
+            init_chat_model(
+                name,
+                timeout=120,
+                max_retries=0,
+                max_tokens=8192,
+                base_url="https://api.anthropic.com",
+                http_client=transport,
+            ),
+        )
+        return run_evaluation(
+            args.output_dir,
+            limit=args.limit,
+            jobs=args.jobs,
+            live_factory=lambda: model,
+            model_name=name,
+        )
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="가족 식단 알리미")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -494,6 +533,11 @@ def parse_args() -> argparse.Namespace:
     export.add_argument(
         "--live-case", choices=LIVE_MODEL_CASES, help="실제 Claude로 한 사례만 실행"
     )
+    evaluate = commands.add_parser("eval", help="가상 가족으로 판단 정확성 평가")
+    evaluate.add_argument("--live-model", action="store_true", help="실제 Claude 사용")
+    evaluate.add_argument("--limit", type=int, choices=(30, 50), default=50)
+    evaluate.add_argument("--jobs", type=int, choices=(1, 2, 3, 4), default=2)
+    evaluate.add_argument("--output-dir", type=Path, default=DEFAULT_EVAL_OUTPUT)
     weekly = commands.add_parser(
         "weekly-plan", help="7일치 아침·저녁 계획 초안을 바로 생성"
     )
@@ -560,6 +604,8 @@ def run_command(args: argparse.Namespace) -> int:
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
     configure_private_permissions()
     try:
+        if args.command == "eval":
+            return run_eval_command(args)
         if args.command == "export-traces":
             if args.live_model:
                 if not args.langsmith:
