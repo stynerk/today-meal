@@ -91,6 +91,24 @@ flowchart TD
 
 14끼니, 평일 아침 10분, 늦잠 세트, 읽기 도구 호출과 사례별 결정을 확인합니다. 통과한 사례만 `(실제 모델)` 표시가 붙은 LangSmith 공개 링크를 출력합니다. 실제 결과는 저장소의 결정적 재생 기록과 분리됩니다. 08만 먼저 실행하려면 같은 명령의 `--live-model` 뒤에 `--live-case 08-weekly-approved`를 붙입니다.
 
+### 가상 가족 평가 세트
+
+평가 입력과 기대 판단은 [평가 사례](meal_alert/eval_cases.json)에 있습니다. 주간 계획, 아이 반응, 다른 메뉴, 침묵·보류, 정정·거절을 확인합니다. 첫 30건에 다섯 유형의 최소 사례가 들어 있습니다. 사례별 통과·실패와 이유를 Markdown 표와 JSON에 남기며, 요약에서 Claude가 호출된 사례와 규칙만 실행한 사례를 구분합니다.
+
+키 없이 같은 평가 흐름을 재현합니다.
+
+```sh
+.venv/bin/python -m meal_alert eval --limit 30 --output-dir "$(mktemp -d)"
+```
+
+맥미니의 승인된 평가 브랜치에서 기존 비공개 모델 설정을 불러오고 운영 데이터 설정을 비운 하위 셸로 실행합니다. 기한이 촉박하면 `--limit 30`을 사용합니다.
+
+```sh
+(set +x; set -a; . "$HOME/work/langchain-private/meal-alert/secrets.env" && set +a && unset MEAL_DATA_DIR && .venv/bin/python -m meal_alert eval --live-model --limit 50 --jobs 2)
+```
+
+실제 실행 결과는 `docs/reference/eval/live.md`와 `live.json`에서 확인합니다. 실패 사례도 집계에 포함합니다. 제출 통과율에는 실제 Claude 평가 결과만 인용합니다. 평가 실행에는 가상 가족 데이터와 임시 DB를 사용합니다.
+
 ## 4. 기존 자산과 새로 만든 범위
 
 - **기존 자산** — LangChain Deep Agents와 LangChain의 구조화 응답, Pydantic 검증, Discord API와 `discord.py`, OpenAI 모델 연결 라이브러리, Python과 SQLite를 사용했습니다. 홈페이지는 Python 표준 라이브러리와 HTML·CSS·JavaScript로 동작합니다.

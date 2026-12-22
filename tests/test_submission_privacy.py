@@ -10,7 +10,13 @@ from meal_alert.notion_board import NotionBoard, NotionBoardError
 from meal_alert.weekly_plan import generate_weekly_plan, replay_weekly_model
 
 ROOT = Path(__file__).resolve().parents[1]
-PUBLIC_DIRECTORIES = ("meal_alert", "tests", "examples", "docs/reference/replay-traces")
+PUBLIC_DIRECTORIES = (
+    "meal_alert",
+    "tests",
+    "examples",
+    "docs/reference/replay-traces",
+    "docs/reference/eval",
+)
 PUBLIC_TEXT_SUFFIXES = {".py", ".html", ".css", ".js", ".json", ".md"}
 NOTION_HOST = r"(?:[a-z0-9-]+\.)*notion\.(?:so|site)\.?(?::\d+)?"
 IDENTIFIERS = {
