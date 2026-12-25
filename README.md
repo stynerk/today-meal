@@ -71,7 +71,7 @@ flowchart TD
 
 ### LangSmith 제출용 실행
 
-맥미니의 비공개 `secrets.env`에 `LANGSMITH_API_KEY`를 설정합니다. 기존 LangSmith 프로젝트를 지정하려면 같은 파일에 `LANGSMITH_PROJECT`를 두고, 생략하면 `default` 프로젝트를 사용합니다. 저장소 루트에서 다음 한 줄을 실행합니다.
+맥미니의 비공개 `secrets.env`에 `LANGSMITH_API_KEY`와 `LANGSMITH_PROJECT_ID`를 설정합니다. `LANGSMITH_PROJECT_ID`에는 LangSmith에서 추적 프로젝트를 열었을 때 주소의 `/projects/p/` 뒤에 표시되는 프로젝트 UUID를 넣습니다. `LANGSMITH_PROJECT`에는 같은 프로젝트의 이름을 넣습니다. 이름을 생략하면 `default`의 UUID를 사용합니다. 저장소 루트에서 다음 한 줄을 실행합니다.
 
 ```sh
 (set +x; set -a; . "$HOME/work/langchain-private/meal-alert/secrets.env" && set +a && unset MEAL_DATA_DIR && trace_dir="$(mktemp -d)" && .venv/bin/python -m meal_alert export-traces --langsmith --output-dir "$trace_dir")
@@ -80,6 +80,7 @@ flowchart TD
 - 주간 계획 승인·실행, 담당 끼니의 침묵, 외식에 따른 보류, 장보기 승인 거절, 수정 후 승인에 해당하는 가상 재생 5건을 전송합니다. 각 실행 이름과 로그인 없이 열 수 있는 공개 링크를 출력합니다.
 - 먼저 로컬 기록을 작성합니다. 선택한 가상 사례의 Deep Agents를 다시 실행하는 동안만 그래프를 추적하고, 각 사례의 루트를 공유합니다. 그래프에서 모의 모델·읽기 도구·미들웨어 단계와 읽기 결과를, 루트에서 최종 조치나 보류 사유를 확인할 수 있습니다. 링크를 아는 사람이라면 기록을 볼 수 있습니다.
 - 기본 내보내기와 운영에서는 전송이 꺼져 있습니다. `MEAL_DATA_DIR`이 설정된 상태에서는 공유 옵션이 거부됩니다. 공유가 실패하면 생성한 로컬 기록을 사용합니다.
+- 공유 링크는 LangSmith v2 API로 만들고 조회합니다. 설정한 UUID가 추적 프로젝트와 일치하는지 확인하려면 LangSmith 프로젝트 주소에서 이름과 UUID를 함께 확인합니다.
 
 ### 실제 Claude로 가상 가족 재생
 

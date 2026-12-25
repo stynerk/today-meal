@@ -12,16 +12,23 @@ from uuid import UUID
 from requests import Response, Session
 
 from meal_alert.__main__ import main
-from meal_alert.langsmith_replay import LIVE_MODEL_CASES, LIVE_MODEL_SUFFIX
+from meal_alert.langsmith_replay import (
+    API_URL,
+    LIVE_MODEL_CASES,
+    LIVE_MODEL_SUFFIX,
+    WEB_URL,
+)
 from meal_alert.replay_weekly_traces import START
 from meal_alert.weekly_plan import _replay_draft, replay_weekly_model
 
 MODEL = "anthropic:claude-sonnet-4-6"
 SENTINEL = "PRIVATE_OPERATING_SENTINEL"
+PROJECT_ID = str(UUID(int=100))
 ENV = {
     "MEAL_MODEL": MODEL,
     "ANTHROPIC_API_KEY": "synthetic-claude-key",
     "LANGSMITH_API_KEY": "synthetic-langsmith-key",
+    "LANGSMITH_PROJECT_ID": PROJECT_ID,
     "LANGSMITH_TRACING": "true",
     "DISCORD_BOT_TOKEN": SENTINEL,
 }
@@ -41,6 +48,7 @@ class LiveModelSubmissionTests(unittest.TestCase):
             json.dumps({"preferences": [SENTINEL]}), encoding="utf-8"
         )
         self.requests = []
+        self.tokens = {}
 
     def invoke(self, *args):
         buffer = io.StringIO()
@@ -48,29 +56,46 @@ class LiveModelSubmissionTests(unittest.TestCase):
             return main(), buffer.getvalue()
 
     def respond(self, _session, method, url, **kwargs):
-        body = json.loads(kwargs["data"]) if "data" in kwargs else kwargs["json"]
-        self.assertTrue(url.startswith("https://api.smith.langchain.com/runs"))
+        body = (
+            json.loads(kwargs["data"])
+            if kwargs.get("data") is not None
+            else kwargs.get("json", kwargs.get("params"))
+        )
         self.requests.append((method, url, body))
         response = Response()
         response.url, response.status_code = url, 200
-        response._content = (
-            json.dumps({"share_token": str(UUID(int=len(self.requests)))}).encode()
-            if method == "PUT"
-            else b"{}"
-        )
+        response._content_consumed = True
+        if url.startswith(API_URL + "/api/v2/runs/") and method == "POST":
+            run_id = url.split("/")[-2]
+            self.assertEqual(body, {"session_id": PROJECT_ID, "trace_id": run_id})
+            token = str(UUID(int=len(self.requests)))
+            self.tokens[run_id] = token
+            response._content = json.dumps({"share_token": token}).encode()
+        elif url.startswith(API_URL + "/api/v2/runs/") and method == "GET":
+            self.assertEqual(body["project_id"], PROJECT_ID)
+            self.assertEqual(body["selects"], "SHARE_URL")
+            token = self.tokens[url.rsplit("/", 1)[-1]]
+            response._content = json.dumps(
+                {"share_url": f"{WEB_URL}/public/{token}/r"}
+            ).encode()
+        else:
+            self.assertTrue(url.startswith(API_URL + "/runs"))
+            response._content = b"{}"
         return response
 
     def validated_roots(self):
-        posts = [body for method, _, body in self.requests if method == "POST"]
+        posts = [
+            body
+            for method, url, body in self.requests
+            if method == "POST" and url == API_URL + "/runs"
+        ]
         roots = [body for body in posts if not body.get("parent_run_id")]
         updates = {
             url.rsplit("/", 1)[-1]: body
             for method, url, body in self.requests
             if method == "PATCH"
         }
-        shares = [
-            body["run_id"] for method, _, body in self.requests if method == "PUT"
-        ]
+        shares = set(self.tokens)
         for root in roots:
             if root["id"] not in shares:
                 continue
