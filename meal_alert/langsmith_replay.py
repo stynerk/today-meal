@@ -52,7 +52,11 @@ class _ReplaySession(Session):
             ):
                 raise ValueError
             kwargs["allow_redirects"] = False
-            if self._scrub_run_errors and method.upper() in ("POST", "PATCH"):
+            if (
+                self._scrub_run_errors
+                and method.upper() in ("POST", "PATCH")
+                and (target.path == "/runs" or target.path.startswith("/runs/"))
+            ):
                 body = json.loads(kwargs["data"])
                 if body.get("error"):
                     body["error"] = "실제 모델 또는 앱 검증에 실패했습니다."
@@ -110,19 +114,30 @@ def _final_decision(report: dict[str, Any] | None) -> dict[str, Any]:
     }
 
 
-def _public_url(link: str) -> str:
-    parts = urlsplit(link)
-    segments = parts.path.split("/")
-    if (
-        parts.scheme != "https"
-        or parts.netloc != "smith.langchain.com"
-        or parts.query
-        or parts.fragment
-        or len(segments) != 4
-        or segments[1] != "public"
-        or segments[3] != "r"
-        or str(UUID(segments[2])) != segments[2]
-    ):
+def _share_root(
+    session: _ReplaySession, key: str, project_id: UUID, root: RunTree
+) -> str:
+    url = f"{API_URL}/api/v2/runs/{root.id}"
+    headers = {"x-api-key": key}
+    with session.post(
+        f"{url}/share",
+        headers=headers,
+        json={"session_id": str(project_id), "trace_id": str(root.id)},
+        timeout=10,
+    ) as response:
+        token = UUID(response.json()["share_token"])
+    with session.get(
+        url,
+        headers=headers,
+        params={
+            "project_id": str(project_id),
+            "start_time": root.start_time.isoformat(),
+            "selects": "SHARE_URL",
+        },
+        timeout=10,
+    ) as response:
+        link = response.json()["share_url"]
+    if link != f"{WEB_URL}/public/{token}/r":
         raise ValueError("Invalid share link")
     return link
 
@@ -145,7 +160,13 @@ async def share_submission_replays(
         raise LangSmithReplayError("공유할 가상 재생 5건을 확인하지 못했습니다.")
 
     project = os.environ.get("LANGSMITH_PROJECT", "").strip() or "default"
-    completed: list[tuple[str, UUID]] = []
+    try:
+        project_id = UUID(os.environ.get("LANGSMITH_PROJECT_ID", "").strip())
+    except ValueError:
+        raise LangSmithReplayError(
+            "LangSmith 공유에는 LANGSMITH_PROJECT_ID에 프로젝트 UUID가 필요합니다."
+        ) from None
+    completed: list[tuple[str, RunTree]] = []
 
     @traceable(
         run_type="chain",
@@ -206,10 +227,10 @@ async def share_submission_replays(
                     raise LangSmithReplayError("LangSmith trace 요청에 실패했습니다.")
                 if len(roots) != 1 or roots[0].name != run_name:
                     raise ValueError("Missing replay trace root")
-                completed.append((run_name, roots[0].id))
+                completed.append((run_name, roots[0]))
             return [
-                (name, _public_url(client.share_run(run_id)))
-                for name, run_id in completed
+                (name, _share_root(session, key, project_id, root))
+                for name, root in completed
             ]
         finally:
             client.close()

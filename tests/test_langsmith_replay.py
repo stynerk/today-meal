@@ -33,11 +33,13 @@ PRIVATE_NAME = "실전가족이름_SENTINEL"
 PRIVATE_CONTACT = "010-1234-5678"
 PRIVATE_TOKEN = "private_runtime_token_sentinel"
 SMITH_KEY = "ls_mock_key_sentinel"
+PROJECT_ID = str(UUID(int=100))
 TRACING_ENV = {
     "LANGSMITH_API_KEY": SMITH_KEY,
     "LANGSMITH_TRACING": "true",
     "LANGCHAIN_TRACING_V2": "true",
     "LANGSMITH_PROJECT": "submission-example",
+    "LANGSMITH_PROJECT_ID": PROJECT_ID,
     "LANGSMITH_ENDPOINT": "https://wrong.example",
     "LANGSMITH_REVISION_ID": PRIVATE_TOKEN,
 }
@@ -97,19 +99,29 @@ class LangSmithReplayTests(unittest.TestCase):
         tokens: dict[str, str] = {}
 
         def respond(_session, method, url, **kwargs):
-            body = json.loads(kwargs["data"]) if "data" in kwargs else kwargs["json"]
+            body = (
+                json.loads(kwargs["data"])
+                if kwargs.get("data") is not None
+                else kwargs.get("json", kwargs.get("params"))
+            )
             requests.append((method, url, body))
             self.assertEqual(kwargs["headers"]["x-api-key"], SMITH_KEY)
-            self.assertTrue(url.startswith(API_URL + "/runs"))
             self.assertFalse(kwargs["allow_redirects"])
             response = Response()
             response.url = url
             response.status_code = 200
-            if method == "PUT":
+            response._content_consumed = True
+            if url.startswith(API_URL + "/api/v2/runs/") and method == "POST":
                 token = str(UUID(int=len(tokens) + 1))
-                tokens[body["run_id"]] = token
+                tokens[url.split("/")[-2]] = token
                 response._content = json.dumps({"share_token": token}).encode()
+            elif url.startswith(API_URL + "/api/v2/runs/") and method == "GET":
+                token = tokens[url.rsplit("/", 1)[-1]]
+                response._content = json.dumps(
+                    {"share_url": f"{WEB_URL}/public/{token}/r"}
+                ).encode()
             else:
+                self.assertTrue(url.startswith(API_URL + "/runs"))
                 response._content = b"{}"
             return response
 
@@ -137,10 +149,11 @@ class LangSmithReplayTests(unittest.TestCase):
         ):
             result, output = self.invoke(*self.export_args, "--langsmith")
         self.assertEqual(result, 0, output)
-        methods = [method for method, _, _ in requests]
-        self.assertEqual(methods[-5:], ["PUT"] * 5)
-        self.assertNotIn("PUT", methods[:-5])
-        runs = [body for method, _, body in requests if method == "POST"]
+        ingestion, sharing = requests[:-10], requests[-10:]
+        self.assertTrue(
+            all(url.startswith(API_URL + "/runs") for _, url, _ in ingestion)
+        )
+        runs = [body for method, _, body in ingestion if method == "POST"]
         updates = {
             url.rsplit("/", 1)[-1]: body
             for method, url, body in requests
@@ -148,6 +161,29 @@ class LangSmithReplayTests(unittest.TestCase):
         }
         roots = [body for body in runs if body.get("parent_run_id") is None]
         self.assertEqual(tuple(run["name"] for run in roots), CASES_TO_SHARE)
+        self.assertEqual(
+            sharing,
+            [
+                operation
+                for root in roots
+                for operation in (
+                    (
+                        "POST",
+                        f"{API_URL}/api/v2/runs/{root['id']}/share",
+                        {"session_id": PROJECT_ID, "trace_id": root["id"]},
+                    ),
+                    (
+                        "GET",
+                        f"{API_URL}/api/v2/runs/{root['id']}",
+                        {
+                            "project_id": PROJECT_ID,
+                            "start_time": root["start_time"],
+                            "selects": "SHARE_URL",
+                        },
+                    ),
+                )
+            ],
+        )
         self.assertEqual(
             output.splitlines()[1:],
             [f"{run['name']} {WEB_URL}/public/{tokens[run['id']]}/r" for run in roots],
@@ -240,6 +276,70 @@ class LangSmithReplayTests(unittest.TestCase):
         self.assertNotIn(SMITH_KEY, diagnostic)
         self.assertEqual(len(list(self.output_dir.iterdir())), 2 * len(CASES))
 
+    def test_share_failure_never_falls_back_to_legacy_or_exposes_provider_body(self):
+        for status in (302, 410, 200):
+            with self.subTest(status=status):
+                sharing = []
+
+                def respond(
+                    _session, method, url, *, status=status, sharing=sharing, **_kwargs
+                ):
+                    response = Response()
+                    response.url = url
+                    response.status_code = 200
+                    response._content = b"{}"
+                    response._content_consumed = True
+                    if "/api/" in url or url.endswith("/share"):
+                        sharing.append((method, url))
+                        if method == "POST" and status == 200:
+                            response._content = json.dumps(
+                                {"share_token": str(UUID(int=1))}
+                            ).encode()
+                        else:
+                            response.status_code = status
+                            response._content = json.dumps(
+                                {
+                                    "share_url": f"https://wrong.example/{PRIVATE_TOKEN}/{SMITH_KEY}"
+                                }
+                            ).encode()
+                    return response
+
+                with (
+                    patch.dict(os.environ, TRACING_ENV, clear=True),
+                    patch.object(
+                        Session, "request", autospec=True, side_effect=respond
+                    ),
+                ):
+                    result, output = self.invoke(*self.export_args, "--langsmith")
+                self.assertEqual(result, 1, output)
+                self.assertIn("로컬 기록", output)
+                self.assertNotIn(PRIVATE_TOKEN, output)
+                self.assertNotIn(SMITH_KEY, output)
+                self.assertEqual(len(list(self.output_dir.iterdir())), 2 * len(CASES))
+                self.assertEqual(len(sharing), 2 if status == 200 else 1)
+                method, url = sharing[0]
+                self.assertEqual(method, "POST")
+                self.assertTrue(url.startswith(f"{API_URL}/api/v2/runs/"))
+                self.assertTrue(url.endswith("/share"))
+                if status == 200:
+                    self.assertEqual(sharing[1], ("GET", url.removesuffix("/share")))
+
+    def test_invalid_project_id_preserves_local_records_without_a_request(self):
+        with (
+            patch.dict(
+                os.environ,
+                {**TRACING_ENV, "LANGSMITH_PROJECT_ID": PRIVATE_TOKEN},
+                clear=True,
+            ),
+            patch.object(Session, "request", autospec=True) as request,
+        ):
+            result, output = self.invoke(*self.export_args, "--langsmith")
+        self.assertEqual(result, 1, output)
+        self.assertIn("LANGSMITH_PROJECT_ID", output)
+        self.assertNotIn(PRIVATE_TOKEN, output)
+        self.assertEqual(len(list(self.output_dir.iterdir())), 2 * len(CASES))
+        request.assert_not_called()
+
     def test_direct_live_agents_disable_an_explicit_outer_context(self):
         start = date(2026, 12, 17)
         event = MealEvent.matching(SCHEDULED_AT)
@@ -304,7 +404,7 @@ class LangSmithReplayTests(unittest.TestCase):
             ),
             patch("meal_alert.__main__.MealBot", side_effect=run_bot) as bot,
             patch("langsmith.Client.create_run") as create,
-            patch("langsmith.Client.share_run") as share,
+            patch("meal_alert.langsmith_replay._share_root") as share,
             patch.object(Session, "request", autospec=True) as request,
         ):
             for args in commands:
